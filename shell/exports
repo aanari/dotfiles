@@ -41,6 +41,31 @@ export NNN_FIFO="/tmp/nnn.fifo"
 export ZVM_LINE_INIT_MODE="i"
 export SPLIT="v"
 
+if [[ "$OSTYPE" == darwin* ]]; then
+	# Share protoc plugins and SwiftPM checkouts across git worktrees.
+	export FAMILY_CLIENT_TOOLS_DIR="${FAMILY_CLIENT_TOOLS_DIR:-$HOME/Library/Caches/family-api-tools}"
+	export FAMILY_IOS_SPM_CACHE="${FAMILY_IOS_SPM_CACHE:-$HOME/Library/Caches/family-ios-spm}"
+
+	# Prefer native arm64 Homebrew OpenJDK 21 over Rosetta x86_64 Java.
+	_homebrew_jdk21="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+	if [[ -d "$_homebrew_jdk21" ]]; then
+		if [[ -z "${JAVA_HOME:-}" || "$JAVA_HOME" == /usr/local/* || "$JAVA_HOME" == /usr/libexec/java_home ]]; then
+			export JAVA_HOME="$_homebrew_jdk21"
+		elif [[ "$JAVA_HOME" != "$_homebrew_jdk21" && -x /usr/libexec/java_home ]]; then
+			_sys_java_home="$(/usr/libexec/java_home 2>/dev/null || true)"
+			if [[ "$JAVA_HOME" == "$_sys_java_home" && -x "$JAVA_HOME/bin/java" ]]; then
+				_java_arch="$(file -b "$JAVA_HOME/bin/java" 2>/dev/null || true)"
+				if [[ "$_java_arch" == *x86_64* && "$_java_arch" != *arm64* ]]; then
+					export JAVA_HOME="$_homebrew_jdk21"
+				fi
+				unset _java_arch
+			fi
+			unset _sys_java_home
+		fi
+	fi
+	unset _homebrew_jdk21
+fi
+
 typeset -gU path
 path=(
 	/opt/homebrew/bin
@@ -57,5 +82,8 @@ path=(
 	/usr/share/swift/usr/bin
 	$path
 )
+if [[ -n "${JAVA_HOME:-}" && -d "$JAVA_HOME/bin" ]]; then
+	path=("$JAVA_HOME/bin" $path)
+fi
 
 export PATH
