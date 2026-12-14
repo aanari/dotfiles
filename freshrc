@@ -37,6 +37,7 @@ fresh config/codex/skills/goal-definer --file=~/.agents/skills/goal-definer/
 fresh config/codex/prompts --file=~/.codex/prompts/
 fresh config/opencode --file=~/.config/opencode/
 fresh config/antigravity/settings.json --file=~/.gemini/antigravity-cli/settings.json
+fresh config/antigravity/rules --file=~/.gemini/config/rules/
 fresh config/codex/AGENTS.md --file=~/.gemini/AGENTS.md
 
 # cloudcode; cloudcode.json is the config it actually reads (a stray
