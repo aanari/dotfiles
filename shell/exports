@@ -46,6 +46,12 @@ if [[ "$OSTYPE" == darwin* ]]; then
 	export FAMILY_CLIENT_TOOLS_DIR="${FAMILY_CLIENT_TOOLS_DIR:-$HOME/Library/Caches/family-api-tools}"
 	export FAMILY_IOS_SPM_CACHE="${FAMILY_IOS_SPM_CACHE:-$HOME/Library/Caches/family-ios-spm}"
 
+	# Android SDK root (managed via sdkmanager / android-commandlinetools).
+	if [[ -d "$HOME/Library/Android/sdk" ]]; then
+		export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+		export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+	fi
+
 	# Prefer native arm64 Homebrew OpenJDK 21 over Rosetta x86_64 Java.
 	_homebrew_jdk21="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
 	if [[ -d "$_homebrew_jdk21" ]]; then
@@ -84,6 +90,14 @@ path=(
 )
 if [[ -n "${JAVA_HOME:-}" && -d "$JAVA_HOME/bin" ]]; then
 	path=("$JAVA_HOME/bin" $path)
+fi
+if [[ -n "${ANDROID_HOME:-}" ]]; then
+	for _android_bin in "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator"; do
+		if [[ -d "$_android_bin" ]]; then
+			path=("$_android_bin" $path)
+		fi
+	done
+	unset _android_bin
 fi
 
 export PATH
