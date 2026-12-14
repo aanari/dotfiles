@@ -1,0 +1,32 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/settings.json",
+  "agentMode": "accept-edits",
+  "allowNonWorkspaceAccess": true,
+  "altScreenMode": "always",
+  "artifactReviewPolicy": "always-proceed",
+  "colorScheme": "light",
+  "editorMode": "vim",
+  "vimInsertFirst": true,
+  "model": "Gemini 4 Neon (XHigh)",
+  "useG1Credits": true,
+  "usageIndicators": [
+    "context",
+    "quota",
+    "reset"
+  ],
+  "notifications": true,
+  "showTips": false,
+  "showFeedbackSurvey": false,
+  "toolPermission": "always-proceed",
+  "historySize": -1,
+  "queuedMessages": "send-immediately",
+  "trustedWorkspaces": [
+    "/Users/ali/.dotfiles",
+    "/Users/ali/Downloads/src",
+    "/Users/ali/Projects/loa",
+    "/Users/ali/Projects/openclaw",
+    "/Users/ali/Projects/Claw",
+    "/Users/ali/Documents/Mermaid",
+    "/Users/ali/Projects/Alpha"
+  ]
+}

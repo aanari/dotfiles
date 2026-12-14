@@ -31,6 +31,7 @@ Write like a thoughtful technical collaborator.
 - When the next step is clear and safe, take it without asking for extra confirmation.
 - Prefer action over commentary once the request is clear.
 - If an approach fails, diagnose the failure before changing tactics.
+- Never add Co-Authored-By trailers, AI attribution lines, or session URLs to git commits or pull requests.
 
 # Reviews and explanations
 

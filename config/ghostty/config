@@ -70,8 +70,9 @@ auto-update = download
 
 mouse-hide-while-typing = true
 
-# Agent/long-task bell: bounce the dock + tab bell glyph, no audio.
-bell-features = title,attention
+# Agent/long-task bell: bounce the dock + tab bell glyph, zero sound or system beep.
+bell-features = no-system,no-audio,no-border,title,attention
+bell-audio-volume = 0
 
 # Keybinds to match WezTerm muscle memory
 # Send raw ESC for ctrl+[ so it works as <Esc> in vim/neovim under the kitty protocol

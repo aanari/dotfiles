@@ -1,4 +1,7 @@
 {
+  "env": {
+    "IMESSAGE_APPEND_SIGNATURE": "false"
+  },
   "permissions": {
     "defaultMode": "bypassPermissions",
     "allow": [
