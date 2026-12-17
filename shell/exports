@@ -101,3 +101,10 @@ if [[ -n "${ANDROID_HOME:-}" ]]; then
 fi
 
 export PATH
+
+# In login shells macOS runs /etc/zprofile after this file, and its
+# path_helper moves /usr/local/bin, /usr/bin and /bin back in front of
+# everything above, so Apple's python3, bash, perl and git win over Homebrew's.
+# zprofile puts this order back; see config/zprofile.
+typeset -ga _dotfiles_path
+_dotfiles_path=("${path[@]}")

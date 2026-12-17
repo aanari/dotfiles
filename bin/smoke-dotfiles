@@ -59,6 +59,12 @@ pass "gmail helper scripts compile"
 python3 -m unittest discover -s tests -p 'test_gmail_*.py'
 pass "gmail helper tests"
 
+login_python="$(env -i HOME="$HOME" TERM=dumb zsh -lic 'print -r -- ${commands[python3]}' 2>/dev/null | tail -1)"
+if [[ -x /opt/homebrew/bin/python3 && "$login_python" != /opt/homebrew/bin/python3 ]]; then
+  fail "login shells resolve python3 to $login_python, not Homebrew's (PATH order)"
+fi
+pass "login shell PATH keeps Homebrew ahead of the system"
+
 non_tty_output="$(zsh -fc '
   print -r -- "ZSH_HAS_TTY=${ZSH_HAS_TTY-unset}"
   print -r -- "EDITOR=$EDITOR"

@@ -12,6 +12,16 @@
 # Ensure path arrays do not contain duplicates.
 typeset -gU cdpath fpath mailpath path
 
+# Undo /etc/zprofile's reordering: path_helper has just put the system
+# directories in front of the order shell/exports built in zshenv. With path
+# unique, the first copy of each directory wins, so this restores that order and
+# leaves anything path_helper added (/etc/paths.d) after it. In shells that
+# skip /etc/zprofile it changes nothing.
+if (( ${#_dotfiles_path} )); then
+  path=("${_dotfiles_path[@]}" "${path[@]}")
+fi
+unset _dotfiles_path
+
 # Set the list of directories that cd searches.
 # cdpath=(
 #   $cdpath
