@@ -92,7 +92,17 @@ fresh twe4ked/dotfiles config/ranger/rc.conf --file=~/.config/ranger/rc.conf
 # plist needs a reload to take effect:
 #   launchctl bootout gui/$UID/io.anari.autossh.aanari
 #   launchctl bootstrap gui/$UID ~/Library/LaunchAgents/io.anari.autossh.aanari.plist
-fresh config/launchd/io.anari.autossh.aanari.plist --file=~/Library/LaunchAgents/io.anari.autossh.aanari.plist
+#
+# Only on the Mac it is for: its log path is under /Users/aanari, and the
+# aanari-tunnel host comes from that Mac's ~/.ssh/config.local. Anywhere else
+# it can never start, and launchd relaunched it every 10 seconds, so there it
+# is unloaded and removed instead.
+if [ "$HOME" = /Users/aanari ]; then
+	fresh config/launchd/io.anari.autossh.aanari.plist --file=~/Library/LaunchAgents/io.anari.autossh.aanari.plist
+elif [ -e ~/Library/LaunchAgents/io.anari.autossh.aanari.plist ] || [ -L ~/Library/LaunchAgents/io.anari.autossh.aanari.plist ]; then
+	launchctl bootout "gui/$(id -u)/io.anari.autossh.aanari" 2>/dev/null
+	rm -f ~/Library/LaunchAgents/io.anari.autossh.aanari.plist
+fi
 
 prune_stale_fresh_targets() {
 	local stale_paths=(
