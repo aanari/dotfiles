@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+"""Run Claude Code as any of several accounts, each signed in once and kept.
+
+Claude Code keeps one sign-in per config folder. With CLAUDE_CONFIG_DIR unset
+it uses ~/.claude, ~/.claude.json and the keychain item
+"Claude Code-credentials". With CLAUDE_CONFIG_DIR set to a folder it uses that
+folder, the .claude.json inside it, and "Claude Code-credentials-" followed by
+the first 8 hex digits of the SHA-256 of the folder's path. So each account
+gets a folder of its own and stays signed in there. Running /login with
+another account inside one folder is what mixes accounts up: the folder's
+label (.claude.json) and its saved sign-in end up naming different accounts,
+and every session in that folder saves its own sign-in over the others'.
+
+An account's name is ~/.claude-NAME: a folder, or a link to the folder of an
+account that already exists. A link to ~/.claude names the account that plain
+`claude` uses. Every folder links settings.json, CLAUDE.md, hooks, plugins and
+each skill to ~/.claude, so only the sign-in differs. Skills synced from an
+account (skills/synced) stay per folder. Claude Code itself keeps every
+folder's session history in ~/.claude/projects.
+
+A folder made here starts with ~/.claude.json's theme, editor mode and
+per-project trust and tool approvals, so it does not ask again.
+
+If Claude Code replaces a shared settings.json link with a file of its own
+(it saves by rename), `sync` merges that file into ~/.claude/settings.json,
+its values winning, keeps it as settings.json.claude-as-TIMESTAMP, and links
+again. Any other file or folder found in a link's place is kept the same way
+and replaced by the link.
+
+Usage:
+  claude-as                     list accounts (* marks this shell's)
+  claude-as NAME [ARGS...]      run claude as NAME, passing ARGS on
+  claude-as env NAME            shell code that switches this shell (and what
+                                it starts) to NAME: eval "$(claude-as env NAME)"
+  claude-as add NAME EMAIL      set NAME up and sign it in (the browser opens
+                                once); reuses a folder already labelled EMAIL
+  claude-as login NAME [EMAIL]  sign NAME in again
+  claude-as sync                re-link shared files in every folder; fresh
+                                runs this
+"""
+
+import hashlib
+import json
+import os
+import pwd
+import re
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+DEFAULT = HOME / ".claude"
+SHARED = ("settings.json", "CLAUDE.md", "hooks", "plugins")
+OWN_SKILLS = {"synced", ".trash"}
+SEED_KEYS = ("hasCompletedOnboarding", "lastOnboardingVersion", "theme", "editorMode",
+             "autoUpdates", "claudeInChromeDefaultEnabled")
+SEED_PROJECT_KEYS = ("hasTrustDialogAccepted", "allowedTools", "mcpServers", "mcpContextUris",
+                     "enabledMcpjsonServers", "disabledMcpjsonServers", "ignorePatterns",
+                     "hasClaudeMdExternalIncludesApproved", "hasClaudeMdExternalIncludesWarningShown")
+# Set inside a running Claude Code session; a claude started from there must
+# not take itself for that session's child.
+SESSION_VARS = ("CLAUDECODE", "CLAUDE_PID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH")
+SESSION_PREFIXES = ("CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_SESSION_")
+COMMANDS = {"add", "login", "env", "sync", "list", "help"}
+NAME = re.compile(r"[a-z0-9][a-z0-9-]*\Z")
+USER = pwd.getpwuid(os.getuid()).pw_name
+
+
+class Error(Exception):
+    pass
+
+
+def tilde(path):
+    text = str(path)
+    return "~" + text[len(str(HOME)):] if text.startswith(str(HOME) + "/") else text
+
+
+def slot(folder):
+    """The keychain item holding a folder's saved sign-in."""
+    if folder == DEFAULT:
+        return "Claude Code-credentials"
+    return "Claude Code-credentials-" + hashlib.sha256(str(folder).encode()).hexdigest()[:8]
+
+
+def config_file(folder):
+    return HOME / ".claude.json" if folder == DEFAULT else folder / ".claude.json"
+
+
+def load_json(path):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def label(folder):
+    return load_json(config_file(folder)).get("oauthAccount") or {}
+
+
+def saved_account(folder):
+    """The accountUuid of a folder's saved sign-in: None if there is none."""
+    found = subprocess.run(["security", "find-generic-password", "-a", USER, "-s", slot(folder), "-w"],
+                           capture_output=True, text=True)
+    if found.returncode:
+        return None
+    try:
+        return json.loads(found.stdout).get("claudeAiOauth", {}).get("accountUuid") or ""
+    except ValueError:
+        return ""
+
+
+def status(folder):
+    saved = saved_account(folder)
+    if saved is None:
+        return "not signed in"
+    expected = label(folder).get("accountUuid")
+    if saved and expected and saved != expected:
+        return "saved sign-in is another account"
+    return "signed in"
+
+
+def resolve(entry):
+    """The folder an account entry names, following links; None if it names none."""
+    path = entry
+    for _ in range(8):
+        if not path.is_symlink():
+            return path if path.is_dir() else None
+        path = Path(os.path.normpath(path.parent / os.readlink(path)))
+    return None
+
+
+def accounts():
+    """{folder: [names]}, ~/.claude first."""
+    found = {DEFAULT: []}
+    for entry in sorted(HOME.glob(".claude-*")):
+        name = entry.name[len(".claude-"):]
+        folder = resolve(entry) if NAME.match(name) and name not in COMMANDS else None
+        if folder:
+            found.setdefault(folder, []).append(name)
+    return found
+
+
+def folder_of(name):
+    for folder, names in accounts().items():
+        if name in names:
+            return folder
+    have = ", ".join(n for names in accounts().values() for n in names) or "none yet"
+    raise Error(f"no account called {name} (have: {have}). Add one: claude-as add {name} EMAIL")
+
+
+def environment(folder):
+    env = {k: v for k, v in os.environ.items()
+           if k not in SESSION_VARS and not k.startswith(SESSION_PREFIXES)}
+    if folder == DEFAULT:
+        env.pop("CLAUDE_CONFIG_DIR", None)
+    else:
+        env["CLAUDE_CONFIG_DIR"] = str(folder)
+    return env
+
+
+def set_aside(path, target):
+    """Clear the way for a link at path, keeping anything that differs."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    if path.is_file() and target.is_file() and path.read_bytes() == target.read_bytes():
+        path.unlink()
+        return f"removed {tilde(path)}, a copy of {tilde(target)}"
+    note = ""
+    if path.name == "settings.json" and path.is_file():
+        merge = Path(__file__).with_name("claude-settings-sync")
+        done = subprocess.run([sys.executable, str(merge), str(path), str(target)],
+                              capture_output=True, text=True)
+        note = f"; merged into {tilde(target)}" if done.returncode == 0 else "; could not merge it, see the copy"
+    kept = path.with_name(f"{path.name}.claude-as-{stamp}")
+    path.rename(kept)
+    return f"kept {tilde(path)} as {kept.name}{note}"
+
+
+def place_link(path, target):
+    if not os.path.lexists(target):
+        return []
+    done = []
+    if path.is_symlink():
+        if os.readlink(path) == str(target):
+            return []
+        path.unlink()
+    elif os.path.lexists(path):
+        done.append(set_aside(path, target))
+    path.symlink_to(target)
+    return done + [f"linked {tilde(path)}"]
+
+
+def link_shared(folder):
+    if folder == DEFAULT:
+        return []
+    done = []
+    for item in SHARED:
+        done += place_link(folder / item, DEFAULT / item)
+    home_skills, skills = DEFAULT / "skills", folder / "skills"
+    if home_skills.is_dir() and not skills.is_symlink():
+        skills.mkdir(exist_ok=True)
+        for skill in sorted(home_skills.iterdir()):
+            if skill.name not in OWN_SKILLS:
+                done += place_link(skills / skill.name, skill)
+        for skill in sorted(skills.iterdir()):
+            if (skill.is_symlink() and not skill.exists()
+                    and os.readlink(skill).startswith(str(home_skills) + "/")):
+                skill.unlink()
+                done.append(f"removed {tilde(skill)}, gone from {tilde(home_skills)}")
+    return done
+
+
+def seed(folder):
+    """Start a new folder's .claude.json from ~/.claude.json's preferences."""
+    path = config_file(folder)
+    if path.exists():
+        return
+    home = load_json(HOME / ".claude.json")
+    data = {k: home[k] for k in SEED_KEYS if k in home}
+    projects = {}
+    for project, values in home.get("projects", {}).items():
+        kept = {k: values[k] for k in SEED_PROJECT_KEYS if k in values}
+        if kept:
+            projects[project] = kept
+    if projects:
+        data["projects"] = projects
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as out:
+        json.dump(data, out, indent=2)
+        out.write("\n")
+
+
+def report(lines, stream=sys.stdout):
+    for line in lines:
+        print(line, file=stream)
+
+
+def login(name, folder, email):
+    print(f"Signing {name} in as {email} ({tilde(folder)}). Approve it in the browser; "
+          "if that browser is signed in to another Claude account, open the link in a private window.")
+    subprocess.run(["claude", "auth", "login", "--email", email], env=environment(folder))
+    got = label(folder).get("emailAddress", "")
+    if got.lower() != email.lower():
+        print(f"{name} is now signed in as {got or 'nobody'}, not {email}. "
+              f"Try again with: claude-as login {name} {email}", file=sys.stderr)
+        return 1
+    state = status(folder)
+    print(f"{name}: {email}, {state}")
+    return 0 if state == "signed in" else 1
+
+
+def cmd_add(name, email):
+    if not NAME.match(name) or name in COMMANDS:
+        raise Error(f"{name!r} cannot be an account name: use lowercase letters, digits and -")
+    if "@" not in email:
+        raise Error(f"{email!r} is not an email address")
+    folders = accounts()
+    labelled = [f for f in folders if label(f).get("emailAddress", "").lower() == email.lower()]
+    entry = HOME / f".claude-{name}"
+    if os.path.lexists(entry):
+        folder = folder_of(name)
+        current = label(folder).get("emailAddress")
+        if current and current.lower() != email.lower():
+            raise Error(f"{name} is {current} ({tilde(folder)}). Pick another name, "
+                        f"or switch that folder's account with: claude-as login {name} {email}")
+    elif labelled:
+        folder = sorted(labelled, key=lambda f: status(f) != "signed in")[0]
+        entry.symlink_to(folder)
+        print(f"{name} -> {tilde(folder)}, which is already {email}")
+    else:
+        folder = entry
+        folder.mkdir(mode=0o700)
+        seed(folder)
+        print(f"created {tilde(folder)}")
+    report(link_shared(folder))
+    if status(folder) == "signed in" and label(folder).get("emailAddress", "").lower() == email.lower():
+        print(f"{name}: {email}, signed in")
+        return 0
+    return login(name, folder, email)
+
+
+def cmd_login(name, email=None):
+    folder = folder_of(name)
+    email = email or label(folder).get("emailAddress")
+    if not email:
+        raise Error(f"{name} has no account yet: claude-as login {name} EMAIL")
+    return login(name, folder, email)
+
+
+def cmd_list():
+    current = os.environ.get("CLAUDE_CONFIG_DIR")
+    current = Path(os.path.normpath(os.path.expanduser(current))) if current else DEFAULT
+    rows, hints = [], []
+    for folder, names in accounts().items():
+        email = label(folder).get("emailAddress", "-")
+        state = status(folder)
+        where = tilde(folder) + (" (plain claude)" if folder == DEFAULT else "")
+        mark = "*" if folder == current else " "
+        rows.append((mark, (", ".join(names) or "-", email, where, state)))
+        if state != "signed in" and names:
+            hints.append(f"claude-as login {names[0]}")
+        if not names and folder == DEFAULT and email != "-":
+            hints.append(f"name it: claude-as add NAME {email}")
+    widths = [max(len(cells[i]) for _, cells in rows) for i in range(3)] + [0]
+    for mark, cells in rows:
+        print(mark + " " + "  ".join(cell.ljust(width) for cell, width in zip(cells, widths)).rstrip())
+    for hint in hints:
+        print("to fix: " + hint)
+    return 0
+
+
+def cmd_env(name):
+    folder = folder_of(name)
+    print("unset CLAUDE_CONFIG_DIR" if folder == DEFAULT else
+          f"export CLAUDE_CONFIG_DIR={shlex.quote(str(folder))}")
+    return 0
+
+
+def cmd_sync():
+    for folder in accounts():
+        report(link_shared(folder))
+    return 0
+
+
+def cmd_run(name, args):
+    folder = folder_of(name)
+    report(link_shared(folder), sys.stderr)
+    os.execvpe("claude", ["claude", *args], environment(folder))
+
+
+def main(argv):
+    args = argv[1:]
+    try:
+        if not args or args == ["list"]:
+            return cmd_list()
+        command, rest = args[0], args[1:]
+        if command in ("help", "-h", "--help"):
+            print(__doc__.strip())
+            return 0
+        if command == "add" and len(rest) == 2:
+            return cmd_add(*rest)
+        if command == "login" and len(rest) in (1, 2):
+            return cmd_login(*rest)
+        if command == "env" and len(rest) == 1:
+            return cmd_env(*rest)
+        if command == "sync" and not rest:
+            return cmd_sync()
+        if command in COMMANDS:
+            raise Error("usage:\n" + __doc__.split("Usage:\n", 1)[1].rstrip())
+        return cmd_run(command, rest)
+    except Error as problem:
+        print(f"claude-as: {problem}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

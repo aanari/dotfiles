@@ -219,6 +219,9 @@ fresh_after_build() {
 		chflags hidden ~/bin
 	fi
 	# Tracked settings into files their apps rewrite themselves; see each script.
+	# claude-as goes first: it folds settings an account folder saved on its
+	# own back into ~/.claude/settings.json, which the tracked file then wins.
+	~/bin/claude-as sync
 	~/bin/claude-settings-sync
 	~/bin/claude-settings-sync "${FRESH_LOCAL:-$HOME/.dotfiles}/config/antigravity/settings.json" \
 		~/.gemini/antigravity-cli/settings.json

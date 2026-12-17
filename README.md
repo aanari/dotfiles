@@ -8,6 +8,25 @@ FRESH_LOCAL_SOURCE=aanari/dotfiles bash <(curl -sL get.freshshell.com)
 
 My dotfiles are managed by [fresh].
 
+## Claude Code accounts
+
+`claude-as` keeps several Claude accounts signed in at once and switches
+between them without the browser. Claude Code keeps one sign-in per config
+folder (`CLAUDE_CONFIG_DIR`), so each account gets a folder, `~/.claude-NAME`,
+whose settings, `CLAUDE.md`, hooks, plugins and skills are links to `~/.claude`.
+Signing in to one account never signs another out; don't `/login` to a
+different account inside a folder.
+
+```sh
+claude-as add work me@example.com   # once per account: approve it in the browser
+claude-as                           # list accounts and their sign-ins
+claude-as work                      # run claude as work (any claude arguments follow)
+eval "$(claude-as env work)"        # make this shell's plain `claude` use work
+```
+
+For a project that always uses one account, put the `eval` line in its
+`.envrc` for direnv.
+
 ## Gmail filters
 
 Gmail filters are now managed with [gmailctl]; its config stays private in
