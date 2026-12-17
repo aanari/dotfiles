@@ -217,9 +217,10 @@ PY
   [ -z "$got" ] && pass "session.error is silent" || fail "cloudcode error silence" "<no output>" "$got"
 
   # A permission prompt is the one fixed string worth sending: it is the whole
-  # message, not a status report, and it names the session wanting you.
+  # message, not a status report. The session wanting you is the title, as for
+  # replies (dda5184 moved it there from the body).
   got=$(CC_EVENT=permission.asked ccemit "" "" "Fix notify" | hex)
-  exp=$(printf '%s' "${BEL}${ESC}]777;notify;CloudCode;needs your input - Fix notify${BEL}" | hex)
+  exp=$(printf '%s' "${BEL}${ESC}]777;notify;Fix notify;needs your input${BEL}" | hex)
   [ "$got" = "$exp" ] && pass "permission prompt names the session" || fail "cloudcode permission body" "$exp" "$got"
 fi
 
