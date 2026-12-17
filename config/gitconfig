@@ -96,7 +96,10 @@
 
 [user]
   name = Ali Anari
-  email = ali@anari.io
+  # GitHub's private address for this account: commits made with it are
+  # credited to the account without showing a real address. Set a real one
+  # for a repo with `git config user.email`, or in ~/.gitconfig.local.
+  email = 1236312+aanari@users.noreply.github.com
 
 [status]
   showUntrackedFiles = all
