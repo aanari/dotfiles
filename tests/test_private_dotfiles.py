@@ -81,6 +81,20 @@ class PrivateDotfilesTest(unittest.TestCase):
         self.assertEqual(self.remote_log()[0], "Add rule two")
         self.assertIn("nothing to save", self.run_tool("save").stdout)
 
+    def test_a_save_that_could_not_push_is_pushed_by_the_next(self):
+        self.run_tool()
+        (self.checkout / "mail" / "rules.txt").write_text("offline edit\n")
+        broken = str(self.home / "unreachable.git")
+        self.git("-C", str(self.checkout), "remote", "set-url", "--push", "origin", broken)
+        failed = self.run_tool("save", "Offline edit")
+        self.assertEqual(failed.returncode, 2)
+        self.assertIn("could not push", failed.stderr)
+        self.git("-C", str(self.checkout), "remote", "set-url", "--push", "origin", str(self.remote))
+        again = self.run_tool("save")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("saved and pushed", again.stdout)
+        self.assertEqual(self.remote_log()[0], "Offline edit")
+
     def test_a_file_an_app_renamed_over_the_link_is_taken_in(self):
         self.run_tool()
         rules = self.home / ".config" / "mail" / "rules.txt"

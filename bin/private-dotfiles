@@ -180,13 +180,16 @@ def cmd_save(message):
         raise Error(f"no checkout at {tilde(CHECKOUT)}; run private-dotfiles first")
     status = put_in_place()
     git("-C", str(CHECKOUT), "add", "-A")
-    if not git("-C", str(CHECKOUT), "diff", "--cached", "--quiet").returncode:
+    if git("-C", str(CHECKOUT), "diff", "--cached", "--quiet").returncode:
+        message = message or f"Save from {socket.gethostname().split('.')[0]}"
+        committed = git("-C", str(CHECKOUT), "commit", "-q", "-m", message)
+        if committed.returncode:
+            raise Error(f"commit failed: {first_line(committed)[0]}")
+    ahead = git("-C", str(CHECKOUT), "rev-list", "--count", "@{upstream}..HEAD")
+    if ahead.returncode == 0 and ahead.stdout.strip() == "0":
         print("private-dotfiles: nothing to save")
         return status
-    message = message or f"Save from {socket.gethostname().split('.')[0]}"
-    committed = git("-C", str(CHECKOUT), "commit", "-q", "-m", message)
-    if committed.returncode:
-        raise Error(f"commit failed: {first_line(committed)[0]}")
+    # Also pushes a commit an earlier save made but could not push.
     pushed = git("-C", str(CHECKOUT), "push", "-q")
     if pushed.returncode:
         raise Error(f"saved locally but could not push ({first_line(pushed)[0]}); run private-dotfiles save again")
