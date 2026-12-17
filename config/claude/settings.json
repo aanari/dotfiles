@@ -17,6 +17,10 @@
   "preferences": {
     "thinkingMode": "always"
   },
+  "editorMode": "vim",
+  "theme": "light",
+  "tui": "fullscreen",
+  "skipDangerousModePermissionPrompt": true,
   "hooks": {
     "Notification": [
       {

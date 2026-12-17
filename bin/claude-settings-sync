@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Merge the tracked Claude Code settings into ~/.claude/settings.json.
+
+~/.claude/settings.json cannot be a fresh symlink. fresh's build copies are
+read-only, so whenever Claude Code saves a setting (/model, /config, the
+theme) it writes a new file and renames it over the link, and the next
+`fresh` stops with "already exists". Tools that install hooks (Rex, herdr) do
+the same. So the file is merged rather than linked:
+
+  * config/claude/settings.json in the dotfiles owns every key it names.
+  * Claude Code and those tools own everything else in the live file:
+    modelSettings, per-tool hooks such as Rex's SessionStart, and so on.
+
+Objects are merged key by key; for anything else (strings, lists) the tracked
+value wins. A key deleted from the tracked file therefore stays in the live
+file until removed there too. Run by fresh_after_build; safe to run any time,
+and it writes only on a change. A live file that is not valid JSON is left
+alone and reported, never overwritten.
+
+With TRACKED LIVE it merges any such pair of JSON files; fresh_after_build
+also runs it for the Antigravity CLI's settings.json, which that CLI re-saves
+(keys sorted) by rename on launch.
+
+Usage: claude-settings-sync [TRACKED LIVE]
+"""
+
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+
+def merge(live, tracked):
+    out = dict(live)
+    for key, value in tracked.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+def render(settings):
+    return json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+
+
+def write_atomic(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".settings-", suffix=".json.tmp")
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        # 0600 whatever the old mode was: a file that was once fresh's 0400
+        # copy would otherwise stay read-only.
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def main(argv):
+    if len(argv) == 3:
+        tracked_path, live_path = Path(argv[1]), Path(argv[2])
+    elif len(argv) == 1:
+        dotfiles = Path(os.environ.get("DOTFILES", Path.home() / ".dotfiles"))
+        tracked_path = dotfiles / "config" / "claude" / "settings.json"
+        live_path = Path.home() / ".claude" / "settings.json"
+    else:
+        sys.stderr.write(__doc__.rsplit("Usage: ", 1)[1])
+        return 2
+
+    tracked = json.loads(tracked_path.read_text())
+    before = live_path.read_text() if live_path.exists() else ""
+    try:
+        live = json.loads(before) if before.strip() else {}
+    except ValueError as error:
+        sys.stderr.write(f"claude-settings-sync: {live_path} is not valid JSON, left alone: {error}\n")
+        return 1
+    merged = render(merge(live, tracked))
+    # Also rewrite a leftover symlink from the old fresh link, so the live
+    # file becomes Claude's own.
+    if merged != before or live_path.is_symlink():
+        write_atomic(live_path, merged)
+        print(f"claude-settings-sync: updated {live_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

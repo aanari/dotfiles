@@ -23,7 +23,9 @@ fresh jasoncodes/dotfiles config/gemrc
 fresh jasoncodes/dotfiles config/sqliterc
 fresh-options
 fresh tmux-plugins/tpm . --file=~/.tmux/plugins/tpm/
-fresh config/claude/settings.json --file=~/.claude/settings.json
+# ~/.claude/settings.json is merged, not linked: Claude Code (and installers
+# such as Rex and herdr) replace it by rename whenever they save, which breaks
+# a fresh link. fresh_after_build runs bin/claude-settings-sync instead.
 fresh config/claude/CLAUDE.md --file=~/.claude/CLAUDE.md
 fresh config/codex/AGENTS.md --file=~/.codex/AGENTS.md
 fresh config/codex/config.toml --file=~/.codex/config.toml
@@ -36,7 +38,8 @@ fresh config/codex/skills/goal-definer/SKILL.md --file=~/.codex/skills/goal-defi
 fresh config/codex/skills/goal-definer --file=~/.agents/skills/goal-definer/
 fresh config/codex/prompts --file=~/.codex/prompts/
 fresh config/opencode --file=~/.config/opencode/
-fresh config/antigravity/settings.json --file=~/.gemini/antigravity-cli/settings.json
+# ~/.gemini/antigravity-cli/settings.json is merged too: the Antigravity CLI
+# re-saves it (keys sorted) by rename on launch. See fresh_after_build.
 fresh config/antigravity/rules --file=~/.gemini/config/rules/
 fresh config/codex/AGENTS.md --file=~/.gemini/AGENTS.md
 
@@ -202,4 +205,8 @@ fresh_after_build() {
 	if which chflags &>/dev/null; then
 		chflags hidden ~/bin
 	fi
+	# Tracked settings into files their apps rewrite themselves; see each script.
+	~/bin/claude-settings-sync
+	~/bin/claude-settings-sync "${FRESH_LOCAL:-$HOME/.dotfiles}/config/antigravity/settings.json" \
+		~/.gemini/antigravity-cli/settings.json
 }
