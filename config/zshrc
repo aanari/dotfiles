@@ -327,6 +327,10 @@ export KEYTIMEOUT=1
 if (( ZSH_HAS_TTY )); then
   eval "$(direnv hook zsh)"
   eval "$(zoxide init zsh)"
+  # The Claude Code account picked with `claude-as use`; after direnv's hook,
+  # so a project's .envrc pin is in place first. See shell/functions.
+  _claude_as_follow
+  add-zsh-hook precmd _claude_as_follow
 fi
 
 # Compile zcompdump, if modified, to increase startup speed.

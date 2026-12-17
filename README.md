@@ -20,12 +20,14 @@ different account inside a folder.
 ```sh
 claude-as add work me@example.com   # once per account: approve it in the browser
 claude-as                           # list accounts and their sign-ins
-claude-as work                      # run claude as work (any claude arguments follow)
-eval "$(claude-as env work)"        # make this shell's plain `claude` use work
+claude-as use work                  # plain `claude` is now work, in every pane
+claude-as work                      # or run claude as work just once
+eval "$(claude-as env work)"        # or pin just this shell to work
 ```
 
-For a project that always uses one account, put the `eval` line in its
-`.envrc` for direnv.
+`use` takes effect in new panes at once and in open ones at their next
+prompt; sessions already running keep their account. A project that always
+uses one account can pin it: put the `eval` line in its `.envrc` for direnv.
 
 ## Gmail filters
 

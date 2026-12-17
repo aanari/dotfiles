@@ -163,7 +163,7 @@ class ClaudeAsTest(unittest.TestCase):
         # or Claude Code would use a different keychain item.
         self.assertEqual(self.calls()[0]["dir"], None)
         listing = self.run_tool().stdout
-        self.assertRegex(listing, r"\* personal\s+me@personal\.example\s+~/\.claude \(plain claude\)\s+signed in")
+        self.assertRegex(listing, r"\* personal\s+me@personal\.example\s+~/\.claude \(default\)\s+signed in")
 
     def test_add_fails_loudly_when_the_browser_approves_another_account(self):
         result = self.run_tool("add", "work", "me@work.example", FAKE_LOGIN_AS="someone@else.example")
@@ -183,17 +183,20 @@ class ClaudeAsTest(unittest.TestCase):
         (self.home / ".claude-company").symlink_to(folder)
         self.add_folder("spare", "me@spare.example", signed_in=False)
         lines = self.run_tool(CLAUDE_CONFIG_DIR=str(folder)).stdout.splitlines()
-        self.assertRegex(lines[0], r"^  -\s+me@personal\.example\s+~/\.claude \(plain claude\)\s+saved sign-in is another account$")
+        self.assertRegex(lines[0], r"^  -\s+me@personal\.example\s+~/\.claude \(default\)\s+saved sign-in is another account$")
         self.assertRegex(lines[1], r"^\* company, project\s+me@company\.example\s+~/\.claude-project\s+signed in$")
         self.assertRegex(lines[2], r"^  spare\s+me@spare\.example\s+~/\.claude-spare\s+not signed in$")
         self.assertIn("to fix: name it: claude-as add NAME me@personal.example", lines)
         self.assertIn("to fix: claude-as login spare", lines)
+        self.assertIn("plain claude everywhere: ~/.claude  (claude-as use NAME)", lines)
 
     def test_env_and_run_pick_the_folder(self):
         folder = self.add_folder("work", "me@work.example")
         (self.home / ".claude-personal").symlink_to(self.claude)
-        self.assertEqual(self.run_tool("env", "personal").stdout, "unset CLAUDE_CONFIG_DIR\n")
-        self.assertEqual(self.run_tool("env", "work").stdout, f"export CLAUDE_CONFIG_DIR={folder}\n")
+        self.assertEqual(self.run_tool("env", "personal").stdout,
+                         "export CLAUDE_AS=personal\nunset CLAUDE_CONFIG_DIR\n")
+        self.assertEqual(self.run_tool("env", "work").stdout,
+                         f"export CLAUDE_AS=work\nexport CLAUDE_CONFIG_DIR={folder}\n")
         result = self.run_tool("work", "--resume", "-p", "hi", CLAUDE_CODE_SESSION_ID="parent")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls()[-1], {"argv": ["--resume", "-p", "hi"], "dir": str(folder), "child": False})
@@ -232,6 +235,55 @@ class ClaudeAsTest(unittest.TestCase):
         self.assertEqual([p.name for p in folder.glob("hooks.claude-as-*/*")], ["own.sh"])
         self.assertIn("a copy of ~/.claude/CLAUDE.md", output)
         self.assertEqual(list(folder.glob("CLAUDE.md.claude-as-*")), [])
+
+    def test_use_sets_the_account_plain_claude_uses_everywhere(self):
+        folder = self.add_folder("work", "me@work.example")
+        (self.home / ".claude-personal").symlink_to(self.claude)
+        state = self.home / ".config" / "claude-as" / "current"
+        result = self.run_tool("use", "work")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(state.read_text(), f"{folder}\n")
+        self.assertIn("plain claude is now work (me@work.example) everywhere", result.stdout)
+        self.assertEqual(self.run_tool("use").stdout, "plain claude everywhere: work (me@work.example)\n")
+        self.assertIn("plain claude everywhere: work  (claude-as use NAME)", self.run_tool().stdout)
+        # Unpinning a shell follows the global account again.
+        self.assertEqual(self.run_tool("env").stdout, f"unset CLAUDE_AS\nexport CLAUDE_CONFIG_DIR={folder}\n")
+        pinned = self.run_tool(CLAUDE_AS="personal").stdout
+        self.assertIn("this shell is pinned to personal", pinned)
+        self.run_tool("use", "personal")
+        self.assertEqual(state.read_text(), "")  # the default: CLAUDE_CONFIG_DIR unset
+        self.assertEqual(self.run_tool("env").stdout, "unset CLAUDE_AS\nunset CLAUDE_CONFIG_DIR\n")
+
+    def test_use_warns_about_an_account_that_is_not_signed_in(self):
+        self.add_folder("spare", "me@spare.example", signed_in=False)
+        result = self.run_tool("use", "spare")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("spare: not signed in. Fix: claude-as login spare", result.stderr)
+        self.assertEqual(self.run_tool("use", "nobody").returncode, 2)
+
+    def test_shell_hook_follows_use_unless_pinned(self):
+        folder = self.add_folder("work", "me@work.example")
+        state = self.home / ".config" / "claude-as" / "current"
+        state.parent.mkdir(parents=True)
+
+        def hook(contents, **env):
+            if contents is None:
+                state.unlink(missing_ok=True)
+            else:
+                state.write_text(contents)
+            script = (f"source {ROOT / 'shell' / 'functions'}; _claude_as_follow; "
+                      "print -r -- ${CLAUDE_CONFIG_DIR-unset}")
+            done = subprocess.run(["zsh", "-f", "-c", script], capture_output=True, text=True,
+                                  env={"HOME": str(self.home), "PATH": "/usr/bin:/bin", "DOTFILES": str(ROOT), **env})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return done.stdout.strip()
+
+        self.assertEqual(hook(f"{folder}\n"), str(folder))
+        self.assertEqual(hook(f"{folder}\n", CLAUDE_CONFIG_DIR="/old"), str(folder))
+        self.assertEqual(hook("", CLAUDE_CONFIG_DIR="/old"), "unset")
+        self.assertEqual(hook(None, CLAUDE_CONFIG_DIR="/old"), "unset")
+        self.assertEqual(hook(f"{folder}\n", CLAUDE_AS="personal", CLAUDE_CONFIG_DIR="/pinned"), "/pinned")
+        self.assertEqual(hook(f"{folder}\n", CLAUDECODE="1"), "unset")
 
 
 if __name__ == "__main__":

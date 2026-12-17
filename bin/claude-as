@@ -12,8 +12,8 @@ label (.claude.json) and its saved sign-in end up naming different accounts,
 and every session in that folder saves its own sign-in over the others'.
 
 An account's name is ~/.claude-NAME: a folder, or a link to the folder of an
-account that already exists. A link to ~/.claude names the account that plain
-`claude` uses. Every folder links settings.json, CLAUDE.md, hooks, plugins and
+account that already exists; a link to ~/.claude names the default account.
+Every folder links settings.json, CLAUDE.md, hooks, plugins and
 each skill to ~/.claude, so only the sign-in differs. Skills synced from an
 account (skills/synced) stay per folder. Claude Code itself keeps every
 folder's session history in ~/.claude/projects.
@@ -27,11 +27,22 @@ its values winning, keeps it as settings.json.claude-as-TIMESTAMP, and links
 again. Any other file or folder found in a link's place is kept the same way
 and replaced by the link.
 
+`use NAME` picks the account plain `claude` uses everywhere: it writes that
+account's folder to ~/.config/claude-as/current (nothing for ~/.claude), and
+the shell hook _claude_as_follow (shell/functions) sets CLAUDE_CONFIG_DIR from
+it as each prompt is drawn, so open panes follow at their next prompt. A pane
+or project pinned with `env NAME`, which sets CLAUDE_AS, keeps its own account.
+Sessions already running keep theirs: Claude Code cannot switch a live one.
+
 Usage:
   claude-as                     list accounts (* marks this shell's)
-  claude-as NAME [ARGS...]      run claude as NAME, passing ARGS on
-  claude-as env NAME            shell code that switches this shell (and what
-                                it starts) to NAME: eval "$(claude-as env NAME)"
+  claude-as use [NAME]          make NAME the account plain `claude` uses
+                                everywhere; without NAME, say which it is
+  claude-as NAME [ARGS...]      run claude as NAME once, passing ARGS on
+  claude-as env [NAME]          shell code pinning this shell (and what it
+                                starts) to NAME: eval "$(claude-as env NAME)";
+                                put that in a project's .envrc to pin the
+                                project. Without NAME, follow `use` again
   claude-as add NAME EMAIL      set NAME up and sign it in (the browser opens
                                 once); reuses a folder already labelled EMAIL
   claude-as login NAME [EMAIL]  sign NAME in again
@@ -52,6 +63,7 @@ from pathlib import Path
 
 HOME = Path.home()
 DEFAULT = HOME / ".claude"
+GLOBAL = HOME / ".config" / "claude-as" / "current"
 SHARED = ("settings.json", "CLAUDE.md", "hooks", "plugins")
 OWN_SKILLS = {"synced", ".trash"}
 SEED_KEYS = ("hasCompletedOnboarding", "lastOnboardingVersion", "theme", "editorMode",
@@ -63,7 +75,7 @@ SEED_PROJECT_KEYS = ("hasTrustDialogAccepted", "allowedTools", "mcpServers", "mc
 # not take itself for that session's child.
 SESSION_VARS = ("CLAUDECODE", "CLAUDE_PID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH")
 SESSION_PREFIXES = ("CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_SESSION_")
-COMMANDS = {"add", "login", "env", "sync", "list", "help"}
+COMMANDS = {"add", "login", "env", "sync", "list", "help", "use"}
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*\Z")
 USER = pwd.getpwuid(os.getuid()).pw_name
 
@@ -288,14 +300,28 @@ def cmd_login(name, email=None):
     return login(name, folder, email)
 
 
+def global_folder():
+    """The folder `use` picked: ~/.claude unless one is written down."""
+    try:
+        text = GLOBAL.read_text().strip()
+    except OSError:
+        text = ""
+    return Path(text) if text else DEFAULT
+
+
+def names_of(folder, folders):
+    return ", ".join(folders.get(folder) or []) or tilde(folder)
+
+
 def cmd_list():
     current = os.environ.get("CLAUDE_CONFIG_DIR")
     current = Path(os.path.normpath(os.path.expanduser(current))) if current else DEFAULT
+    folders = accounts()
     rows, hints = [], []
-    for folder, names in accounts().items():
+    for folder, names in folders.items():
         email = label(folder).get("emailAddress", "-")
         state = status(folder)
-        where = tilde(folder) + (" (plain claude)" if folder == DEFAULT else "")
+        where = tilde(folder) + (" (default)" if folder == DEFAULT else "")
         mark = "*" if folder == current else " "
         rows.append((mark, (", ".join(names) or "-", email, where, state)))
         if state != "signed in" and names:
@@ -305,15 +331,50 @@ def cmd_list():
     widths = [max(len(cells[i]) for _, cells in rows) for i in range(3)] + [0]
     for mark, cells in rows:
         print(mark + " " + "  ".join(cell.ljust(width) for cell, width in zip(cells, widths)).rstrip())
+    print(f"plain claude everywhere: {names_of(global_folder(), folders)}  (claude-as use NAME)")
+    if os.environ.get("CLAUDE_AS"):
+        print(f"this shell is pinned to {os.environ['CLAUDE_AS']}"
+              '  (eval "$(claude-as env)" follows the global one again)')
     for hint in hints:
         print("to fix: " + hint)
     return 0
 
 
-def cmd_env(name):
+def config_dir_code(folder):
+    return ("unset CLAUDE_CONFIG_DIR" if folder == DEFAULT else
+            f"export CLAUDE_CONFIG_DIR={shlex.quote(str(folder))}")
+
+
+def cmd_env(name=None):
+    if name is None:
+        print("unset CLAUDE_AS")
+        print(config_dir_code(global_folder()))
+        return 0
     folder = folder_of(name)
-    print("unset CLAUDE_CONFIG_DIR" if folder == DEFAULT else
-          f"export CLAUDE_CONFIG_DIR={shlex.quote(str(folder))}")
+    print(f"export CLAUDE_AS={shlex.quote(name)}")
+    print(config_dir_code(folder))
+    return 0
+
+
+def cmd_use(name=None):
+    folders = accounts()
+    if name is None:
+        folder = global_folder()
+        print(f"plain claude everywhere: {names_of(folder, folders)} "
+              f"({label(folder).get('emailAddress', 'not signed in')})")
+        return 0
+    folder = folder_of(name)
+    GLOBAL.parent.mkdir(parents=True, exist_ok=True)
+    tmp = GLOBAL.with_name(GLOBAL.name + ".tmp")
+    tmp.write_text("" if folder == DEFAULT else f"{folder}\n")
+    os.replace(tmp, GLOBAL)
+    email = label(folder).get("emailAddress", "")
+    print(f"plain claude is now {name} ({email or 'no account yet'}) everywhere: new panes now, "
+          "open ones at their next prompt. Running sessions and pinned panes keep theirs.")
+    state = status(folder)
+    if state != "signed in":
+        print(f"{name}: {state}. Fix: claude-as login {name}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -342,8 +403,10 @@ def main(argv):
             return cmd_add(*rest)
         if command == "login" and len(rest) in (1, 2):
             return cmd_login(*rest)
-        if command == "env" and len(rest) == 1:
+        if command == "env" and len(rest) <= 1:
             return cmd_env(*rest)
+        if command == "use" and len(rest) <= 1:
+            return cmd_use(*rest)
         if command == "sync" and not rest:
             return cmd_sync()
         if command in COMMANDS:

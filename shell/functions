@@ -102,3 +102,21 @@ function gcert() {
 
   command gcert "$@"
 }
+
+# Follow the Claude Code account `claude-as use NAME` picked for plain
+# `claude`: its folder is in ~/.config/claude-as/current (empty for ~/.claude).
+# zshrc runs this as each prompt is drawn, after direnv, so open panes switch
+# too. A pane or project pinned with `claude-as env NAME` (which sets
+# CLAUDE_AS) keeps its own account, and so does a shell inside a Claude Code
+# session (CLAUDECODE).
+_claude_as_follow() {
+  [[ -n $CLAUDE_AS || -n $CLAUDECODE ]] && return 0
+  local dir=
+  [[ -r ~/.config/claude-as/current ]] && IFS= read -r dir < ~/.config/claude-as/current
+  if [[ -n $dir ]]; then
+    export CLAUDE_CONFIG_DIR=$dir
+  else
+    unset CLAUDE_CONFIG_DIR
+  fi
+  return 0
+}
