@@ -189,8 +189,8 @@ fresh config/nvim/lua/plugins/init.lua --file=~/.config/nvim/lua/plugins/init.lu
 fresh config/ghostty --file=~/.config/ghostty/
 fresh terminal/wezterm.lua --file=~/.wezterm.lua
 
-# ~/.config/himalaya
-fresh config/himalaya --file=~/.config/himalaya/
+# ~/.config/himalaya/config.toml comes from the private dotfiles (it names
+# the mail login); see bin/private-dotfiles.
 
 # bin
 fresh-options --bin
@@ -218,6 +218,9 @@ fresh_after_build() {
 	if which chflags &>/dev/null; then
 		chflags hidden ~/bin
 	fi
+	# The private dotfiles first: they put in place files the steps below read
+	# (the slk config's workspaces, the claude-as account list).
+	~/bin/private-dotfiles
 	# Tracked settings into files their apps rewrite themselves; see each script.
 	# claude-as goes first: it folds settings an account folder saved on its
 	# own back into ~/.claude/settings.json, which the tracked file then wins.

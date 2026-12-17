@@ -19,6 +19,7 @@ different account inside a folder.
 
 ```sh
 claude-as add work me@example.com   # once per account: approve it in the browser
+claude-as add                       # or every account the private dotfiles list
 claude-as                           # list accounts and their sign-ins
 claude-as use work                  # plain `claude` is now work, in every pane
 claude-as work                      # or run claude as work just once
@@ -29,10 +30,28 @@ eval "$(claude-as env work)"        # or pin just this shell to work
 prompt; sessions already running keep their account. A project that always
 uses one account can pin it: put the `eval` line in its `.envrc` for direnv.
 
+## Private files
+
+What names people and accounts (the Gmail rules, mail logins, Slack
+workspaces, the Claude account list) is kept out of this repository, in a
+private one checked out at `~/.dotfiles-private`. `fresh` runs
+`private-dotfiles`, which clones or pulls it and puts each file in place as
+its `links` file says. Edit those files where they are, then save:
+
+```sh
+private-dotfiles status                 # what changed
+private-dotfiles save "what changed"    # commit and push it
+```
+
+On a new Mac, add its SSH key to GitHub before running `fresh`; without it,
+this step is skipped and `private-dotfiles` can be run later. Sign-in tokens
+are not kept anywhere: gmailctl (`gmailctl init`) and each Claude account
+(`claude-as add`) ask once in the browser.
+
 ## Gmail filters
 
-Gmail filters are now managed with [gmailctl]; its config stays private in
-`~/.config/gmailctl`. Before `gmailctl apply`, run `gmailctl-check`: Gmail
+Gmail filters are now managed with [gmailctl]; its config is kept in the
+private dotfiles (below). Before `gmailctl apply`, run `gmailctl-check`: Gmail
 accepts a filter whose query multiplies out too far (a negated group of
 `(from:x subject:y)` pairs doubles per pair), and its query still matches in
 search, but Gmail silently never runs it on incoming mail. The script prints

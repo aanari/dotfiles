@@ -50,6 +50,9 @@ Usage:
                                 project. Without NAME, follow `use` again
   claude-as add NAME EMAIL      set NAME up and sign it in (the browser opens
                                 once); reuses a folder already labelled EMAIL
+  claude-as add                 set up every account in ~/.config/claude-as/accounts
+                                (lines of NAME EMAIL, `default` after the one
+                                plain `claude` uses; the private dotfiles keep it)
   claude-as login NAME [EMAIL]  sign NAME in again
   claude-as sync                re-link shared files in every folder; fresh
                                 runs this
@@ -71,6 +74,7 @@ from pathlib import Path
 HOME = Path.home()
 DEFAULT = HOME / ".claude"
 GLOBAL = HOME / ".config" / "claude-as" / "current"
+ACCOUNTS = HOME / ".config" / "claude-as" / "accounts"
 SHARED = ("settings.json", "CLAUDE.md", "hooks", "plugins")
 HISTORY = ("projects", "history.jsonl", "file-history", "paste-cache", "session-env")
 OWN_SKILLS = {"synced", ".trash"}
@@ -332,7 +336,27 @@ def login(name, folder, email):
     return 0 if state == "signed in" else 1
 
 
-def cmd_add(name, email):
+def listed_accounts():
+    """(name, email, default) for each line of the accounts file."""
+    rows = []
+    for number, raw in enumerate(ACCOUNTS.read_text().splitlines(), 1):
+        fields = raw.split("#", 1)[0].split()
+        if not fields:
+            continue
+        if len(fields) not in (2, 3) or fields[2:] not in ([], ["default"]):
+            raise Error(f"{tilde(ACCOUNTS)} line {number}: expected NAME EMAIL [default]")
+        rows.append((fields[0], fields[1], len(fields) == 3))
+    return rows
+
+
+def cmd_add_all():
+    if not ACCOUNTS.is_file():
+        raise Error(f"no {tilde(ACCOUNTS)}: list accounts there, one NAME EMAIL per line")
+    results = [cmd_add(name, email, default) for name, email, default in listed_accounts()]
+    return 1 if any(results) else 0
+
+
+def cmd_add(name, email, default=False):
     if not NAME.match(name) or name in COMMANDS:
         raise Error(f"{name!r} cannot be an account name: use lowercase letters, digits and -")
     if "@" not in email:
@@ -350,6 +374,10 @@ def cmd_add(name, email):
         folder = sorted(labelled, key=lambda f: status(f) != "signed in")[0]
         entry.symlink_to(folder)
         print(f"{name} -> {tilde(folder)}, which is already {email}")
+    elif default:
+        folder = DEFAULT
+        entry.symlink_to(folder)
+        print(f"{name} -> {tilde(folder)}, the default")
     else:
         folder = entry
         folder.mkdir(mode=0o700)
@@ -402,6 +430,11 @@ def cmd_list():
     for mark, cells in rows:
         print(mark + " " + "  ".join(cell.ljust(width) for cell, width in zip(cells, widths)).rstrip())
     print(f"plain claude everywhere: {names_of(global_folder(), folders)}  (claude-as use NAME)")
+    if ACCOUNTS.is_file():
+        known = {n for names in folders.values() for n in names}
+        missing = [name for name, _, _ in listed_accounts() if name not in known]
+        if missing:
+            hints.append(f"set up {', '.join(missing)}: claude-as add")
     if os.environ.get("CLAUDE_AS"):
         print(f"this shell is pinned to {os.environ['CLAUDE_AS']}"
               '  (eval "$(claude-as env)" follows the global one again)')
@@ -472,6 +505,8 @@ def main(argv):
             return 0
         if command == "add" and len(rest) == 2:
             return cmd_add(*rest)
+        if command == "add" and not rest:
+            return cmd_add_all()
         if command == "login" and len(rest) in (1, 2):
             return cmd_login(*rest)
         if command == "env" and len(rest) <= 1:

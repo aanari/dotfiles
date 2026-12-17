@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Keep the private parts of this setup in a private GitHub repo.
+
+The public dotfiles leave out what names people and accounts: mail rules,
+email logins, Slack workspaces, Claude accounts. Those live in a private repo
+checked out at ~/.dotfiles-private, readable only by you. A file there named
+`links` says where each one goes:
+
+    gmailctl/config.jsonnet   ~/.config/gmailctl/config.jsonnet
+    slk/config.toml           ~/.config/slk/config.toml          copy
+
+A file is linked into place, so it is edited where it is used and the change
+lands in the checkout. An app that saves by renaming a new file over the old
+one turns the link back into a plain file; the next run takes that file into
+the checkout (git keeps what it replaced) and links again. A file such an app
+rewrites on every launch is marked `copy` instead: it is copied into place
+when missing, and copied back into the checkout otherwise.
+
+A destination whose folder is itself a link (such as one fresh made) is left
+alone and reported, so nothing is written through it; a dead folder link is
+replaced by a real folder.
+
+`private-dotfiles`, which fresh runs, clones the repo when it is missing (and
+pulls it otherwise), then puts every file in place. When GitHub cannot be
+reached, as on a new Mac before its SSH key is added, it says so and changes
+nothing; run it again once GitHub works.
+
+Usage:
+  private-dotfiles              clone or pull, then put every file in place
+  private-dotfiles save [MSG]   take in local changes, commit and push them
+  private-dotfiles status       what has changed since the last save
+
+PRIVATE_DOTFILES (the checkout) and PRIVATE_DOTFILES_REPO (where to clone it
+from) override the defaults.
+"""
+
+import filecmp
+import os
+import shutil
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+CHECKOUT = Path(os.environ.get("PRIVATE_DOTFILES") or HOME / ".dotfiles-private")
+REMOTE = os.environ.get("PRIVATE_DOTFILES_REPO") or "git@github.com:aanari/dotfiles-private.git"
+
+
+class Error(Exception):
+    pass
+
+
+def tilde(path):
+    text = str(path)
+    return "~" + text[len(str(HOME)):] if text.startswith(str(HOME) + "/") else text
+
+
+def git(*args):
+    env = dict(os.environ)
+    # Fail fast instead of hanging on an unreachable host or a passphrase prompt.
+    env.setdefault("GIT_SSH_COMMAND", "ssh -o ConnectTimeout=8 -o BatchMode=yes")
+    return subprocess.run(["git", *args], capture_output=True, text=True, env=env)
+
+
+def first_line(result):
+    return (result.stderr or result.stdout).strip().splitlines()[-1:] or ["no output"]
+
+
+def fetch():
+    """Clone or pull. False when there is no checkout to work from."""
+    if not (CHECKOUT / ".git").is_dir():
+        if os.path.lexists(CHECKOUT):
+            raise Error(f"{tilde(CHECKOUT)} exists but is not a git checkout")
+        cloned = git("clone", "-q", REMOTE, str(CHECKOUT))
+        if cloned.returncode:
+            print(f"private-dotfiles: could not clone {REMOTE} ({first_line(cloned)[0]}); "
+                  "skipped. Run private-dotfiles again once GitHub access works.")
+            return False
+        os.chmod(CHECKOUT, 0o700)
+        print(f"private-dotfiles: cloned into {tilde(CHECKOUT)}")
+        return True
+    os.chmod(CHECKOUT, 0o700)
+    pulled = git("-C", str(CHECKOUT), "pull", "-q", "--rebase", "--autostash")
+    if pulled.returncode:
+        print(f"private-dotfiles: could not pull ({first_line(pulled)[0]}); using what is checked out")
+    return True
+
+
+def entries():
+    manifest = CHECKOUT / "links"
+    if not manifest.is_file():
+        raise Error(f"no {tilde(manifest)}")
+    for number, raw in enumerate(manifest.read_text().splitlines(), 1):
+        fields = raw.split("#", 1)[0].split()
+        if not fields:
+            continue
+        if len(fields) not in (2, 3) or fields[2:] not in ([], ["copy"]):
+            raise Error(f"links line {number}: expected PATH DESTINATION [copy]")
+        source = CHECKOUT / fields[0]
+        dest = Path(os.path.expanduser(fields[1]))
+        if not str(dest).startswith(str(HOME) + "/") or ".." in dest.parts:
+            raise Error(f"links line {number}: {fields[1]} is not inside your home folder")
+        yield source, dest, len(fields) == 3
+
+
+def make_parent(dest):
+    """Create dest's folder, refusing to go through a live folder link."""
+    for folder in reversed(list(dest.parents)):
+        if folder == HOME or not str(folder).startswith(str(HOME) + "/"):
+            continue
+        if folder.is_symlink():
+            if folder.exists():
+                raise Error(f"{tilde(folder)} is a link to {os.readlink(folder)}; "
+                            f"remove it to let {tilde(dest)} be placed")
+            folder.unlink()  # dead, e.g. left by fresh
+    dest.parent.mkdir(parents=True, exist_ok=True)
+
+
+def same(a, b):
+    return a.is_file() and b.is_file() and filecmp.cmp(a, b, shallow=False)
+
+
+def take(dest, source):
+    source.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(dest, source)
+    return f"took {tilde(dest)} into the checkout"
+
+
+def place(source, dest, copy):
+    make_parent(dest)
+    done = []
+    if copy:
+        if dest.is_file() and not dest.is_symlink():
+            if not same(source, dest):
+                done.append(take(dest, source))
+        elif source.is_file():
+            if dest.is_symlink():
+                dest.unlink()
+            shutil.copy2(source, dest)
+            os.chmod(dest, 0o600)
+            done.append(f"copied {tilde(dest)}")
+        return done
+    if dest.is_symlink():
+        if os.readlink(dest) == str(source):
+            return []
+        dest.unlink()
+    elif dest.is_file():
+        if not same(source, dest):
+            done.append(take(dest, source))
+        dest.unlink()
+    elif os.path.lexists(dest):
+        raise Error(f"{tilde(dest)} is a folder; links can only name files")
+    if not source.is_file():
+        return done + [f"{source.relative_to(CHECKOUT)} is not in the checkout; {tilde(dest)} not linked"]
+    dest.symlink_to(source)
+    return done + [f"linked {tilde(dest)}"]
+
+
+def put_in_place():
+    problems = 0
+    for source, dest, copy in entries():
+        try:
+            for line in place(source, dest, copy):
+                print(f"private-dotfiles: {line}")
+        except (Error, OSError) as problem:
+            print(f"private-dotfiles: {problem}", file=sys.stderr)
+            problems += 1
+    return 1 if problems else 0
+
+
+def cmd_sync():
+    if not fetch():
+        return 0
+    return put_in_place()
+
+
+def cmd_save(message):
+    if not (CHECKOUT / ".git").is_dir():
+        raise Error(f"no checkout at {tilde(CHECKOUT)}; run private-dotfiles first")
+    status = put_in_place()
+    git("-C", str(CHECKOUT), "add", "-A")
+    if not git("-C", str(CHECKOUT), "diff", "--cached", "--quiet").returncode:
+        print("private-dotfiles: nothing to save")
+        return status
+    message = message or f"Save from {socket.gethostname().split('.')[0]}"
+    committed = git("-C", str(CHECKOUT), "commit", "-q", "-m", message)
+    if committed.returncode:
+        raise Error(f"commit failed: {first_line(committed)[0]}")
+    pushed = git("-C", str(CHECKOUT), "push", "-q")
+    if pushed.returncode:
+        raise Error(f"saved locally but could not push ({first_line(pushed)[0]}); run private-dotfiles save again")
+    print("private-dotfiles: saved and pushed")
+    return status
+
+
+def cmd_status():
+    if not (CHECKOUT / ".git").is_dir():
+        raise Error(f"no checkout at {tilde(CHECKOUT)}; run private-dotfiles first")
+    put_in_place()
+    changes = git("-C", str(CHECKOUT), "status", "--short").stdout.rstrip()
+    print(changes or "private-dotfiles: everything is saved")
+    return 0
+
+
+def main(argv):
+    args = argv[1:]
+    try:
+        if not args:
+            return cmd_sync()
+        if args[0] == "save":
+            return cmd_save(" ".join(args[1:]))
+        if args == ["status"]:
+            return cmd_status()
+        if args[0] in ("help", "-h", "--help"):
+            print(__doc__.strip())
+            return 0
+        raise Error("usage: private-dotfiles [save [MESSAGE] | status]")
+    except Error as problem:
+        print(f"private-dotfiles: {problem}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

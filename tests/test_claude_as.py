@@ -320,6 +320,27 @@ class ClaudeAsTest(unittest.TestCase):
         self.assertEqual(history, ["a", "b", "c"])
         self.assertIn("merged 1 lines of ~/.claude-work/history.jsonl", result.stdout)
 
+    def test_add_with_no_arguments_sets_up_every_listed_account(self):
+        accounts = self.home / ".config" / "claude-as" / "accounts"
+        accounts.parent.mkdir(parents=True)
+        accounts.write_text("# name  email  [default]\n"
+                            "main  me@main.example  default\n"
+                            "work  me@work.example\n")
+        result = self.run_tool("add")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(os.readlink(self.home / ".claude-main"), str(self.claude))
+        self.assertTrue((self.home / ".claude-work").is_dir())
+        self.assertEqual([(c["argv"][-1], c["dir"]) for c in self.calls()],
+                         [("me@main.example", None), ("me@work.example", str(self.home / ".claude-work"))])
+        # Run again: everything is signed in, so no browser.
+        again = self.run_tool("add")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(len(self.calls()), 2)
+        accounts.write_text(accounts.read_text() + "spare  me@spare.example\n")
+        self.assertIn("to fix: set up spare: claude-as add", self.run_tool().stdout)
+        accounts.write_text("main\n")
+        self.assertEqual(self.run_tool("add").returncode, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
