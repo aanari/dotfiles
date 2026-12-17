@@ -1,8 +1,8 @@
 # Homebrew Bundle file
 # Install with: brew bundle
 
-# Taps
-tap "homebrew/bundle"
+# Taps (brew bundle is built into brew now; its old homebrew/bundle tap is
+# gone, and naming it made `brew bundle` fail before checking anything)
 tap "homebrew/services"
 tap "gammons/tap"
 
