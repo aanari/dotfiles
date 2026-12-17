@@ -1,0 +1,30 @@
+# One Light, taken from the NvChad base46 one_light palette nvim uses
+# (config/nvim/lua/chadrc.lua), which is also the Ghostty palette
+# (config/ghostty/config). slk's own "Atom One Light" puts a dark Slack-style
+# sidebar beside a light pane; this one stays light throughout, like nvim.
+#
+# Keys slk reads: https://github.com/gammons/slk/wiki/Configuration#custom-themes
+# A key left out falls back to slk's *dark* theme, so every surface is set.
+name = "One Light"
+
+[colors]
+primary      = "#4078f2" # blue
+accent       = "#50a14f" # green
+warning      = "#c18401" # yellow
+error        = "#d84a3d" # red
+background   = "#fafafa" # nvim bg
+surface      = "#eaeaeb" # black2
+surface_dark = "#efeff0" # darker_black
+text         = "#383a42" # base05
+# One Light's mono-2. base46's light_grey (#a2a2a3) is too faint on #fafafa
+# for timestamps and read channel names.
+text_muted   = "#696c77"
+border       = "#d4d4d5" # one_bg2
+
+sidebar_background = "#efeff0" # darker_black, as nvim-tree uses
+sidebar_text       = "#383a42"
+sidebar_text_muted = "#696c77"
+rail_background    = "#e5e5e6" # base02
+
+selection_background = "#dadadb" # Ghostty selection-background
+selection_foreground = "#383a42"

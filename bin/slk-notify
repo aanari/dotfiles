@@ -1,0 +1,16 @@
+#!/bin/sh
+#
+# slk-notify: slk's notify_command (config/slk/config.toml). Hands slk's
+# notification to agent-notify, so Slack alerts arrive the same way the
+# agents' do: an OSC 777 that Ghostty turns into its own notification.
+#
+# slk puts the text in $SLK_TITLE and $SLK_BODY. That is message text from
+# Slack, and agent-notify writes it straight into an escape sequence, so strip
+# what could end or split one: control characters (ESC, BEL, newlines) and ";",
+# which separates the title from the body in OSC 777.
+
+clean() {
+  printf '%s' "$1" | tr '\n\t;' '  ,' | tr -d '\000-\037\177'
+}
+
+exec agent-notify "$(clean "${SLK_TITLE:-Slack}")" "$(clean "${SLK_BODY:-}")"

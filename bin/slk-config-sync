@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Write the tracked slk settings into ~/.config/slk/config.toml.
+
+slk rewrites its config.toml itself, on every launch, by renaming a temp file
+over it, so the file cannot be a fresh symlink: the first launch would turn it
+back into a plain file. Instead this keeps two owners apart in one file:
+
+  * config/slk/config.toml in the dotfiles owns every table but workspaces.
+  * slk owns the [workspaces.*] tables (slk --add-workspace writes them, and
+    slk saves version_ts, sidebar width, theme and :suppress rules there).
+
+The live file becomes the tracked file followed by the live file's
+[workspaces.*] tables, each with the comments directly above it. Anything else
+in the live file is dropped, since the tracked file now says it. Run by
+fresh_after_build; safe to run any time, and it writes only on a change.
+
+Usage: slk-config-sync [TRACKED LIVE]
+"""
+
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+# A table header, [name] or [[name]], with an optional trailing comment. Only
+# tested on lines that start with "[", so a multi-line array whose continuation
+# line starts with "[" would be misread; slk's own files never have one.
+HEADER = re.compile(r"^\s*\[\[?\s*([^\[\]]+?)\s*\]\]?\s*(?:#.*)?$")
+
+
+def table_name(line):
+    match = HEADER.match(line)
+    return match.group(1) if match else None
+
+
+def is_workspace_table(name):
+    return name == "workspaces" or name.startswith("workspaces.")
+
+
+def workspace_tables(text):
+    """The lines of text that belong to [workspaces.*] tables.
+
+    Comment and blank lines directly above a header go with that header, so
+    the "# <workspace name>" line slk writes above each block stays with it.
+    """
+    kept = []
+    pending = []
+    keep = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        name = table_name(line) if stripped.startswith("[") else None
+        if name is not None:
+            keep = is_workspace_table(name)
+        elif not stripped or stripped.startswith("#"):
+            pending.append(line)
+            continue
+        if keep:
+            kept.extend(pending)
+            kept.append(line)
+        pending = []
+    if keep:
+        kept.extend(pending)
+    while kept and not kept[0].strip():
+        kept.pop(0)
+    while kept and not kept[-1].strip():
+        kept.pop()
+    return kept
+
+
+def merge(tracked, live):
+    for line in tracked.splitlines():
+        name = table_name(line) if line.strip().startswith("[") else None
+        if name is not None and is_workspace_table(name):
+            raise ValueError(
+                f"the tracked file has a [{name}] table; workspace tables "
+                "belong to slk, in the live file only"
+            )
+    out = tracked.rstrip("\n") + "\n"
+    local = workspace_tables(live)
+    if local:
+        out += "\n" + "\n".join(local) + "\n"
+    return out
+
+
+def write_atomic(path, text):
+    mode = 0o644
+    if path.exists():
+        mode = path.stat().st_mode & 0o777
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".config-", suffix=".toml.tmp")
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def main(argv):
+    if len(argv) == 3:
+        tracked_path, live_path = Path(argv[1]), Path(argv[2])
+    elif len(argv) == 1:
+        dotfiles = Path(os.environ.get("DOTFILES", Path.home() / ".dotfiles"))
+        config_home = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+        tracked_path = dotfiles / "config" / "slk" / "config.toml"
+        live_path = config_home / "slk" / "config.toml"
+    else:
+        sys.stderr.write(__doc__.rsplit("Usage: ", 1)[1])
+        return 2
+
+    tracked = tracked_path.read_text()
+    live = live_path.read_text() if live_path.exists() else ""
+    try:
+        merged = merge(tracked, live)
+    except ValueError as error:
+        sys.stderr.write(f"slk-config-sync: {tracked_path}: {error}\n")
+        return 1
+    if merged != live:
+        write_atomic(live_path, merged)
+        print(f"slk-config-sync: updated {live_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

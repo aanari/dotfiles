@@ -4,6 +4,7 @@
 # Taps
 tap "homebrew/bundle"
 tap "homebrew/services"
+tap "gammons/tap"
 
 # Core utilities
 brew "coreutils"
@@ -108,6 +109,7 @@ cask "obsidian"
 cask "raycast"
 cask "rectangle"
 cask "slack"
+cask "gammons/tap/slk" # terminal Slack client; signs in through the Slack app above
 cask "spotify"
 cask "telegram"
 cask "visual-studio-code"

@@ -1,0 +1,46 @@
+# slk (https://github.com/gammons/slk), a terminal Slack client.
+# Every key: https://github.com/gammons/slk/wiki/Configuration
+#
+# This file is not linked into place. slk rewrites ~/.config/slk/config.toml
+# on every launch (it saves each workspace's version_ts, and sidebar width,
+# theme and :suppress rules when you change them) by renaming a temp file over
+# it, which would replace a fresh symlink with a plain file. So
+# bin/slk-config-sync, run by fresh_after_build, writes this file into
+# ~/.config/slk/config.toml and keeps the [workspaces.*] tables already there.
+#
+# The split: this file holds the settings; the live file's [workspaces.*]
+# tables hold what slk --add-workspace and slk itself write (team IDs,
+# version_ts, per-workspace theme and width). Never add a [workspaces.*] table
+# here -- it would collide with slk's -- put per-workspace keys such as
+# `order` or `default_channel` into ~/.config/slk/config.toml directly.
+#
+# Keys left out keep slk's defaults: slk reads this file over its built-in
+# defaults, so a partial table only changes what it names.
+
+[general]
+# :ws opens in navigation mode: j/k move, / starts filtering.
+workspace_picker_vim_keys = true
+
+[appearance]
+# Matches nvim (NvChad one_light, transparency on) and the Ghostty palette;
+# see themes/one-light.toml.
+theme = "One Light"
+# Let Ghostty's background-opacity show through, as nvim does.
+transparent_background = true
+# Real inline images and avatars. slk only auto-detects kitty graphics from
+# TERM_PROGRAM=ghostty, but inside herdr TERM_PROGRAM is "herdr", so auto
+# drops to the half-block mosaic. herdr renders kitty graphics itself
+# (its [terminal] kitty_graphics defaults to on) and Ghostty draws them.
+image_protocol = "kitty"
+
+[compose]
+# Esc in the composer goes to vi normal mode (dd, cw, u, ...) instead of
+# leaving it; a second Esc leaves. Ctrl+E still opens the draft in $EDITOR.
+vim_mode = true
+
+[notifications]
+# Send notifications the way every agent here does (bin/agent-notify, OSC 777):
+# they come from Ghostty, so clicking one brings Ghostty forward, instead of
+# from Script Editor, which is what slk's built-in osascript path shows.
+# Delete this line to go back to the built-in notification.
+notify_command = "slk-notify"
