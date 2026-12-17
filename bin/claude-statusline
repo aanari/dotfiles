@@ -1,0 +1,264 @@
+#!/usr/bin/env -S python3 -I -S
+"""Claude Code's status line, in One Light.
+
+Claude Code runs this with the session's state as JSON on stdin
+(https://code.claude.com/docs/en/statusline) and shows what it prints below
+the prompt. One line:
+
+  work · Opus 5.5 xhigh · ctx ▆▆▁ 23% · 5h ▆▁ 41% 1h12m · week ▆▆▆▁ 64% 3d4h · dotfiles main · PR #12
+
+  account  the claude-as account the session runs as: the name of the folder
+           in CLAUDE_CONFIG_DIR, or of ~/.claude when that is unset
+  model    and its effort level; "fast" in fast mode
+  ctx      how full the context is, of the window auto-compact works to
+  5h, week use of the rolling 5-hour and weekly limits and the time until each
+           resets. A bar is green while use keeps pace with the time gone in
+           its window, yellow when at that rate it would run out about as the
+           window ends, and red when it would run out sooner or is past 90%.
+           The tick in a bar marks where an even pace would be by now.
+  dir      the working directory, its git branch, and the open pull request
+           for that branch (clickable)
+
+Claude Code sends the limits only after a session's first reply, so the last
+ones it sent for each account are kept in ~/.cache/claude-statusline and
+shown, dimmed, until then. The input it last sent is kept there too, as
+last-input.json, for working on this script. When the terminal is too narrow,
+parts go in this order: PR, dir, model, 5h, ctx, account; the weekly bar
+stays. CLAUDE_STATUSLINE_WIDTH overrides the width.
+"""
+
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+CACHE = HOME / ".cache" / "claude-statusline"
+
+# One Light, as in config/btop/themes/one-light.theme and the slk theme.
+TEXT, DIM, FAINT = "#383a42", "#696c77", "#a2a2a3"
+BLUE, GREEN, YELLOW, RED, PURPLE = "#4078f2", "#50a14f", "#c18401", "#d84a3d", "#a626a4"
+TRACK = "#e5e5e6"
+RESET = "\033[0m"
+EIGHTHS = " ▏▎▍▌▋▊▉█"
+ANSI = re.compile(r"\033\[[0-9;]*m|\033\]8;[^\033]*\033\\")
+WINDOWS = {"five_hour": 5 * 3600, "seven_day": 7 * 86400}
+# Lower numbers stay longest when the line has to shrink.
+KEEP = {"week": 1, "account": 2, "ctx": 3, "5h": 4, "model": 5, "dir": 6, "pr": 7}
+
+
+def fg(color):
+    r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
+    return f"\033[38;2;{r};{g};{b}m"
+
+
+def bg(color):
+    r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
+    return f"\033[48;2;{r};{g};{b}m"
+
+
+def paint(text, color, bold=False):
+    return ("\033[1m" if bold else "") + fg(color) + text + RESET
+
+
+def width_of(text):
+    return len(ANSI.sub("", text))
+
+
+def bar(percent, cells, color, tick=None):
+    """A bar of eighth blocks on a light track; tick (0-1) marks a position."""
+    filled = round(max(0.0, min(100.0, percent)) * cells * 8 / 100)
+    tick_cell = None if tick is None else min(cells - 1, int(tick * cells))
+    out = []
+    for cell in range(cells):
+        eighths = max(0, min(8, filled - cell * 8))
+        if eighths == 0 and cell == tick_cell:
+            out.append(bg(TRACK) + fg(FAINT) + "│")
+        else:
+            out.append(bg(TRACK) + fg(color) + EIGHTHS[eighths])
+    return "".join(out) + RESET
+
+
+def until(seconds):
+    seconds = max(0, int(seconds))
+    if seconds < 3600:
+        return f"{max(1, seconds // 60)}m"
+    if seconds < 86400:
+        hours, minutes = divmod(seconds // 60, 60)
+        return f"{hours}h{minutes:02d}m" if hours < 10 else f"{hours}h"
+    days, hours = divmod(seconds // 3600, 24)
+    return f"{days}d{hours}h"
+
+
+def severity(used, elapsed):
+    """GREEN, YELLOW or RED for a limit: absolute use, and pace while it means something."""
+    level = 0 if used < 70 else 1 if used < 90 else 2
+    if elapsed >= 0.1:
+        projected = used / elapsed
+        level = max(level, 0 if projected < 85 else 1 if projected < 110 else 2)
+    return (GREEN, YELLOW, RED)[level]
+
+
+def folder():
+    configured = os.environ.get("CLAUDE_CONFIG_DIR")
+    return Path(os.path.normpath(os.path.expanduser(configured))) if configured else HOME / ".claude"
+
+
+def account_names(target):
+    names = []
+    for entry in sorted(HOME.glob(".claude-*")):
+        path = entry
+        if path.is_symlink():
+            path = Path(os.path.normpath(path.parent / os.readlink(path)))
+        if path == target and path.is_dir():
+            names.append(entry.name[len(".claude-"):])
+    return names
+
+
+def limits(data, now):
+    """The session's rate limits, filled in from the account's last known ones."""
+    cache = CACHE / f"limits-{hashlib.sha256(str(folder()).encode()).hexdigest()[:8]}.json"
+    live = {k: v for k, v in (data.get("rate_limits") or {}).items()
+            if k in WINDOWS and isinstance(v, dict) and v.get("used_percentage") is not None}
+    try:
+        known = json.loads(cache.read_text())
+    except (OSError, ValueError):
+        known = {}
+    if live and live != {k: known.get(k) for k in live}:
+        write(cache, json.dumps({**known, **live}))
+    merged = {}
+    for key in WINDOWS:
+        window = live.get(key) or known.get(key)
+        if window and (window.get("resets_at") or 0) > now:
+            merged[key] = (window, key not in live)
+    return merged
+
+
+def write(path, text):
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.{os.getpid()}")
+        tmp.write_text(text)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def limit_part(label, window, stale, span, cells, now):
+    used = float(window.get("used_percentage") or 0)
+    left = (window.get("resets_at") or now) - now
+    elapsed = max(0.0, min(1.0, 1 - left / span))
+    color = FAINT if stale else severity(used, elapsed)
+    return (paint(label, DIM) + " " + bar(used, cells, color, tick=elapsed) + " "
+            + paint(f"{used:.0f}%", FAINT if stale else color) + " " + paint(until(left), FAINT))
+
+
+def git_branch(directory):
+    path = Path(directory)
+    for parent in (path, *path.parents):
+        dot_git = parent / ".git"
+        if dot_git.is_dir():
+            head = dot_git / "HEAD"
+        elif dot_git.is_file():
+            text = dot_git.read_text().strip()
+            if not text.startswith("gitdir:"):
+                return None
+            head = (parent / text[len("gitdir:"):].strip()) / "HEAD"
+        else:
+            if parent == HOME:
+                return None
+            continue
+        try:
+            ref = head.read_text().strip()
+        except OSError:
+            return None
+        return ref[len("ref: refs/heads/"):] if ref.startswith("ref: refs/heads/") else ref[:7]
+    return None
+
+
+def link(url, text):
+    return f"\033]8;;{url}\033\\{text}\033]8;;\033\\"
+
+
+def parts(data, now):
+    out = {}
+    names = account_names(folder())
+    if names:
+        out["account"] = paint(names[0], PURPLE, bold=True)
+
+    model = (data.get("model") or {}).get("display_name")
+    if model:
+        extra = [(data.get("effort") or {}).get("level")]
+        if data.get("fast_mode"):
+            extra.append("fast")
+        out["model"] = paint(model, TEXT) + "".join(" " + paint(e, DIM) for e in extra if e)
+
+    context = data.get("context_window") or {}
+    used = context.get("used_percentage")
+    if used is not None:
+        color = GREEN if used < 60 else YELLOW if used < 85 else RED
+        out["ctx"] = paint("ctx", DIM) + " " + bar(used, 5, color) + " " + paint(f"{used:.0f}%", color)
+
+    for key, (window, stale) in limits(data, now).items():
+        name, cells = ("5h", 4) if key == "five_hour" else ("week", 8)
+        out[name] = limit_part(name, window, stale, WINDOWS[key], cells, now)
+
+    workspace = data.get("workspace") or {}
+    directory = workspace.get("current_dir") or data.get("cwd")
+    if directory:
+        shown = "~" if Path(directory) == HOME else Path(directory).name
+        branch = git_branch(directory)
+        text = paint(shown, BLUE) + (" " + paint(branch, GREEN) if branch else "")
+        tree = workspace.get("git_worktree") or (data.get("worktree") or {}).get("name")
+        if tree and tree != shown:
+            text += " " + paint(f"[{tree}]", DIM)
+        out["dir"] = text
+
+    pr = data.get("pr") or {}
+    if pr.get("number"):
+        state = pr.get("review_state")
+        color = GREEN if state == "approved" else RED if state == "changes_requested" else TEXT
+        text = paint(f"PR #{pr['number']}", color)
+        out["pr"] = link(pr["url"], text) if pr.get("url") else text
+    return out
+
+
+def terminal_width():
+    override = os.environ.get("CLAUDE_STATUSLINE_WIDTH")
+    if override and override.isdigit():
+        return int(override)
+    try:
+        with open("/dev/tty") as tty:
+            return os.get_terminal_size(tty.fileno()).columns - 4
+    except OSError:
+        return 200
+
+
+def render(data, now=None, width=None):
+    now = time.time() if now is None else now
+    shown = parts(data, now)
+    order = ["account", "model", "ctx", "5h", "week", "dir", "pr"]
+    separator = paint(" · ", FAINT)
+    width = terminal_width() if width is None else width
+    while True:
+        line = separator.join(shown[k] for k in order if k in shown)
+        if width_of(line) <= width or len(shown) <= 1:
+            return line
+        del shown[max(shown, key=KEEP.get)]
+
+
+def main():
+    raw = sys.stdin.read()
+    try:
+        data = json.loads(raw)
+        write(CACHE / "last-input.json", raw)
+        print(render(data))
+    except Exception:  # a broken status line must still show something
+        print("claude")
+
+
+if __name__ == "__main__":
+    main()

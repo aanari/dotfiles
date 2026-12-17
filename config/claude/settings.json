@@ -20,6 +20,11 @@
   "editorMode": "vim",
   "theme": "light",
   "tui": "fullscreen",
+  "statusLine": {
+    "type": "command",
+    "command": "~/bin/claude-statusline",
+    "refreshInterval": 60
+  },
   "skipDangerousModePermissionPrompt": true,
   "hooks": {
     "Notification": [
