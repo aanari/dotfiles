@@ -13,10 +13,12 @@ and every session in that folder saves its own sign-in over the others'.
 
 An account's name is ~/.claude-NAME: a folder, or a link to the folder of an
 account that already exists; a link to ~/.claude names the default account.
-Every folder links settings.json, CLAUDE.md, hooks, plugins and
-each skill to ~/.claude, so only the sign-in differs. Skills synced from an
-account (skills/synced) stay per folder. Claude Code itself keeps every
-folder's session history in ~/.claude/projects.
+Every folder links settings.json, CLAUDE.md, hooks, plugins, each skill,
+and the session history (projects, with its memory, plus history.jsonl,
+file-history, paste-cache and session-env) to ~/.claude, so only the sign-in
+differs and any account can resume any session; Claude Code asks before
+moving a session to another account. Skills synced from an account
+(skills/synced) stay per folder.
 
 A folder made here starts with ~/.claude.json's theme, editor mode and
 per-project trust and tool approvals, so it does not ask again.
@@ -24,8 +26,11 @@ per-project trust and tool approvals, so it does not ask again.
 If Claude Code replaces a shared settings.json link with a file of its own
 (it saves by rename), `sync` merges that file into ~/.claude/settings.json,
 its values winning, keeps it as settings.json.claude-as-TIMESTAMP, and links
-again. Any other file or folder found in a link's place is kept the same way
-and replaced by the link.
+again. Session history found in a link's place is merged into ~/.claude's
+(prompt history by time; files ~/.claude lacks moved over) and replaced by
+the link; anything that differs from what ~/.claude has is kept as
+NAME.claude-as-TIMESTAMP. Any other file or folder found in a link's place is
+kept that way too.
 
 `use NAME` picks the account plain `claude` uses everywhere: it writes that
 account's folder to ~/.config/claude-as/current (nothing for ~/.claude), and
@@ -50,12 +55,14 @@ Usage:
                                 runs this
 """
 
+import filecmp
 import hashlib
 import json
 import os
 import pwd
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -65,6 +72,7 @@ HOME = Path.home()
 DEFAULT = HOME / ".claude"
 GLOBAL = HOME / ".config" / "claude-as" / "current"
 SHARED = ("settings.json", "CLAUDE.md", "hooks", "plugins")
+HISTORY = ("projects", "history.jsonl", "file-history", "paste-cache", "session-env")
 OWN_SKILLS = {"synced", ".trash"}
 SEED_KEYS = ("hasCompletedOnboarding", "lastOnboardingVersion", "theme", "editorMode",
              "autoUpdates", "claudeInChromeDefaultEnabled")
@@ -172,9 +180,71 @@ def environment(folder):
     return env
 
 
+def merge_tree(src, dst):
+    """Move into dst whatever src has that dst lacks; return what differs."""
+    left = 0
+    for entry in sorted(src.iterdir()):
+        target = dst / entry.name
+        if entry.is_symlink() and os.path.realpath(entry).startswith(os.path.realpath(dst) + "/"):
+            entry.unlink()  # a link Claude Code made into what is now shared
+        elif not os.path.lexists(target):
+            shutil.move(str(entry), str(target))
+        elif entry.is_dir() and not entry.is_symlink() and target.is_dir():
+            left += merge_tree(entry, target)
+            if not any(entry.iterdir()):
+                entry.rmdir()
+        elif entry.is_file() and target.is_file() and filecmp.cmp(entry, target, shallow=False):
+            entry.unlink()
+        else:
+            left += 1
+    return left
+
+
+def timestamp_of(line):
+    try:
+        return json.loads(line).get("timestamp") or 0
+    except (ValueError, AttributeError):
+        return 0
+
+
+def merge_lines(src, dst):
+    """Add src's lines that dst lacks to dst, in time order; return how many."""
+    theirs = [line for line in src.read_text().splitlines() if line.strip()]
+    for _ in range(10):
+        before = os.stat(dst)
+        mine = dst.read_text().splitlines()
+        seen = set(mine)
+        new = [line for line in theirs if line not in seen]
+        if not new:
+            return 0
+        tmp = dst.with_name(f".{dst.name}.claude-as")
+        tmp.write_text("\n".join(sorted(mine + new, key=timestamp_of)) + "\n")
+        os.chmod(tmp, before.st_mode & 0o777)
+        now = os.stat(dst)
+        if (now.st_size, now.st_mtime_ns) == (before.st_size, before.st_mtime_ns):
+            os.replace(tmp, dst)
+            return len(new)
+        tmp.unlink()  # a session wrote meanwhile; read again
+        time.sleep(0.2)
+    raise Error(f"{tilde(dst)} kept changing; run claude-as sync again")
+
+
 def set_aside(path, target):
     """Clear the way for a link at path, keeping anything that differs."""
     stamp = time.strftime("%Y%m%d-%H%M%S")
+    if path.name in HISTORY and not path.is_symlink():
+        if path.is_file() and target.is_file():
+            count = merge_lines(path, target)
+            path.unlink()
+            return f"merged {count} lines of {tilde(path)} into {tilde(target)}"
+        if path.is_dir() and target.is_dir():
+            left = merge_tree(path, target)
+            if not left:
+                path.rmdir()
+                return f"merged {tilde(path)} into {tilde(target)}"
+            kept = path.with_name(f"{path.name}.claude-as-{stamp}")
+            path.rename(kept)
+            return f"merged {tilde(path)} into {tilde(target)}; {left} that differ kept in {kept.name}"
     if path.is_file() and target.is_file() and path.read_bytes() == target.read_bytes():
         path.unlink()
         return f"removed {tilde(path)}, a copy of {tilde(target)}"
@@ -207,7 +277,7 @@ def link_shared(folder):
     if folder == DEFAULT:
         return []
     done = []
-    for item in SHARED:
+    for item in SHARED + HISTORY:
         done += place_link(folder / item, DEFAULT / item)
     home_skills, skills = DEFAULT / "skills", folder / "skills"
     if home_skills.is_dir() and not skills.is_symlink():
@@ -364,6 +434,7 @@ def cmd_use(name=None):
               f"({label(folder).get('emailAddress', 'not signed in')})")
         return 0
     folder = folder_of(name)
+    report(link_shared(folder))
     GLOBAL.parent.mkdir(parents=True, exist_ok=True)
     tmp = GLOBAL.with_name(GLOBAL.name + ".tmp")
     tmp.write_text("" if folder == DEFAULT else f"{folder}\n")

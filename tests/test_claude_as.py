@@ -82,8 +82,10 @@ class ClaudeAsTest(unittest.TestCase):
 
         # ~/.claude labelled as one account, its saved sign-in another's: the
         # state a /login inside the folder leaves behind.
-        for folder in ("hooks", "plugins", "skills/tidy", "skills/notes", "skills/synced/org_acct", "skills/.trash"):
+        for folder in ("hooks", "plugins", "skills/tidy", "skills/notes", "skills/synced/org_acct", "skills/.trash",
+                       "projects/-code-app", "file-history", "paste-cache", "session-env"):
             (self.claude / folder).mkdir(parents=True)
+        (self.claude / "history.jsonl").write_text("")
         (self.claude / "settings.json").write_text(json.dumps({"theme": "light", "model": "opus"}))
         (self.claude / "CLAUDE.md").write_text("# shared\n")
         self.write_json(self.home / ".claude.json", {
@@ -133,7 +135,8 @@ class ClaudeAsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         folder = self.home / ".claude-work"
         self.assertEqual(oct(folder.stat().st_mode & 0o777), "0o700")
-        for item in ("settings.json", "CLAUDE.md", "hooks", "plugins"):
+        for item in ("settings.json", "CLAUDE.md", "hooks", "plugins", "projects", "history.jsonl",
+                     "file-history", "paste-cache", "session-env"):
             self.assertEqual(os.readlink(folder / item), str(self.claude / item))
         self.assertEqual(sorted(p.name for p in (folder / "skills").iterdir()), ["notes", "tidy"])
         self.assertEqual(os.readlink(folder / "skills" / "tidy"), str(self.claude / "skills" / "tidy"))
@@ -284,6 +287,38 @@ class ClaudeAsTest(unittest.TestCase):
         self.assertEqual(hook(None, CLAUDE_CONFIG_DIR="/old"), "unset")
         self.assertEqual(hook(f"{folder}\n", CLAUDE_AS="personal", CLAUDE_CONFIG_DIR="/pinned"), "/pinned")
         self.assertEqual(hook(f"{folder}\n", CLAUDECODE="1"), "unset")
+
+    def test_sync_merges_session_history_an_account_kept_on_its_own(self):
+        folder = self.add_folder("work", "me@work.example")
+        own, shared = folder / "projects" / "-code-app", self.claude / "projects" / "-code-app"
+        own.mkdir(parents=True)
+        (own / "new-session.jsonl").write_text("new\n")
+        (own / "same.jsonl").write_text("same\n")
+        (own / "clash.jsonl").write_text("mine\n")
+        (own / "memory").mkdir()
+        (own / "memory" / "fact.md").write_text("fact\n")
+        # A link Claude Code made to reach a session in ~/.claude.
+        (folder / "projects" / "-code-app.4b8f").symlink_to(shared)
+        (shared / "same.jsonl").write_text("same\n")
+        (shared / "clash.jsonl").write_text("theirs\n")
+        line = lambda text, at: json.dumps({"display": text, "timestamp": at})
+        (folder / "history.jsonl").write_text(line("b", 2) + "\n" + line("a", 1) + "\n")
+        (self.claude / "history.jsonl").write_text(line("a", 1) + "\n" + line("c", 3) + "\n")
+
+        result = self.run_tool("sync")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(os.readlink(folder / "projects"), str(self.claude / "projects"))
+        self.assertEqual(os.readlink(folder / "history.jsonl"), str(self.claude / "history.jsonl"))
+        self.assertEqual((shared / "new-session.jsonl").read_text(), "new\n")
+        self.assertEqual((shared / "memory" / "fact.md").read_text(), "fact\n")
+        self.assertEqual((shared / "clash.jsonl").read_text(), "theirs\n")
+        kept = list(folder.glob("projects.claude-as-*"))
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(sorted(p.name for p in kept[0].rglob("*") if p.is_file()), ["clash.jsonl"])
+        self.assertFalse(os.path.lexists(self.claude / "projects" / "-code-app.4b8f"))
+        history = [json.loads(l)["display"] for l in (self.claude / "history.jsonl").read_text().splitlines()]
+        self.assertEqual(history, ["a", "b", "c"])
+        self.assertIn("merged 1 lines of ~/.claude-work/history.jsonl", result.stdout)
 
 
 if __name__ == "__main__":
