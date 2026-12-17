@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Find gmailctl rules whose Gmail filters will never run on incoming mail.
+
+Gmail accepts a filter, and its query matches in search, but at delivery it
+silently skips a filter whose query is too complex. Measured in December 2026
+with probe filters and self-addressed mail: the limit is not length (2,000+
+character queries run) but how far the query multiplies out into an OR of ANDs.
+A negated group of AND-pairs is the classic trap:
+
+    -{(from:a subject:x) (from:b subject:y) ...}
+
+expands to 2^n combinations: 8 pairs (256) still ran, 9 (512) never did.
+Writing the pairs as separate `-(...)` terms changes nothing; the expansion is
+the same. Plain negated lists (`-{subject:x subject:y ...}`) stay at 1.
+
+This prints each rule's expansion and exits 1 if any exceeds --max (default 128,
+half the largest expansion measured to run).
+
+Usage: gmailctl-check [CONFIG] [--max N] [--all]
+CONFIG defaults to ~/.config/gmailctl/config.jsonnet. Plain JSON (with
+leading // comments) is read directly; real Jsonnet goes through `jsonnet`.
+"""
+
+import json
+import math
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+TOKEN = re.compile(r'\s+|"[^"]*"|[{}()]|[^\s{}()"]+')
+
+
+class Node:
+    """Expansion counts of a query and of its negation, as an OR of ANDs."""
+
+    __slots__ = ("pos", "neg")
+
+    def __init__(self, pos, neg):
+        self.pos, self.neg = pos, neg
+
+
+LITERAL = Node(1, 1)
+
+
+def all_of(nodes):
+    nodes = list(nodes)
+    if not nodes:
+        return LITERAL
+    return Node(math.prod(n.pos for n in nodes), sum(n.neg for n in nodes))
+
+
+def any_of(nodes):
+    nodes = list(nodes)
+    if not nodes:
+        return LITERAL
+    return Node(sum(n.pos for n in nodes), math.prod(n.neg for n in nodes))
+
+
+def negate(node):
+    return Node(node.neg, node.pos)
+
+
+class Parser:
+    def __init__(self, text):
+        self.tokens = [t for t in TOKEN.findall(text) if not t.isspace()]
+        self.at = 0
+
+    def peek(self):
+        return self.tokens[self.at] if self.at < len(self.tokens) else None
+
+    def take(self):
+        token = self.peek()
+        self.at += 1
+        return token
+
+    def parse(self):
+        node = self.sequence(None)
+        if self.peek() is not None:
+            raise ValueError(f"unexpected {self.peek()!r}")
+        return node
+
+    def sequence(self, closer):
+        """Items until closer: ANDed, except that OR joins its neighbours, and
+        inside {} everything is ORed."""
+        items = []
+        join_next = False
+        while self.peek() is not None and self.peek() != closer:
+            if self.peek() == "OR":
+                self.take()
+                join_next = True
+                continue
+            item = self.item()
+            if join_next and items:
+                items[-1] = any_of([items[-1], item])
+            else:
+                items.append(item)
+            join_next = False
+        if closer is not None:
+            if self.take() != closer:
+                raise ValueError(f"missing {closer!r}")
+        return any_of(items) if closer == "}" else all_of(items)
+
+    def item(self):
+        token = self.take()
+        if token is None:
+            raise ValueError("query ends early")
+        negated = False
+        if token.startswith("-") and len(token) > 1:
+            negated, token = True, token[1:]
+        elif token == "-":
+            negated, token = True, self.take()
+        node = self.atom(token)
+        return negate(node) if negated else node
+
+    def atom(self, token):
+        if token == "{":
+            return self.sequence("}")
+        if token == "(":
+            return self.sequence(")")
+        if token.endswith(":") and self.peek() is not None:
+            if self.peek() in ("{", "("):
+                # operator:{a b} / operator:(a OR b): the operator applies to each.
+                return self.atom(self.take())
+            if self.peek() not in ("}", ")"):
+                self.take()  # operator:"quoted value"
+        return LITERAL
+
+
+def expansion(query):
+    return Parser(query).parse().pos
+
+
+def quote(value):
+    return value if re.fullmatch(r"[^\s{}()\"]+", value) else f'"{value}"'
+
+
+def filter_query(spec):
+    """The Gmail query gmailctl compiles a rule's filter into, near enough for
+    counting: fields ANDed; and/or/not combined as written."""
+    if "and" in spec:
+        return "(" + " ".join(filter_query(s) for s in spec["and"]) + ")"
+    if "or" in spec:
+        return "{" + " ".join(filter_query(s) for s in spec["or"]) + "}"
+    if "not" in spec:
+        return "-(" + filter_query(spec["not"]) + ")"
+    raw = spec.get("isEscaped", False)
+    parts = []
+    for field in ("from", "to", "cc", "bcc", "replyto", "subject", "list", "has"):
+        if field in spec:
+            value = spec[field]
+            parts.append(f"{field}:({value})" if raw else f"{field}:{quote(value)}")
+    if "query" in spec:
+        parts.append(f"({spec['query']})")
+    return " ".join(parts) or "*"
+
+
+def load(path):
+    text = Path(path).read_text()
+    body = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//"))
+    try:
+        return json.loads(body)
+    except ValueError:
+        if not shutil.which("jsonnet"):
+            raise SystemExit(f"gmailctl-check: {path} is not plain JSON and `jsonnet` is not installed")
+        return json.loads(subprocess.run(["jsonnet", str(path)], check=True, capture_output=True, text=True).stdout)
+
+
+def main(argv):
+    args = argv[1:]
+    limit, show_all = 128, False
+    if "--max" in args:
+        index = args.index("--max")
+        limit = int(args[index + 1])
+        del args[index:index + 2]
+    if "--all" in args:
+        args.remove("--all")
+        show_all = True
+    if len(args) > 1 or (args and args[0].startswith("-")):
+        sys.stderr.write(__doc__.rsplit("Usage: ", 1)[1])
+        return 2
+    path = Path(args[0]) if args else Path.home() / ".config/gmailctl/config.jsonnet"
+    rules = load(path).get("rules", [])
+
+    worst = 0
+    bad = 0
+    for index, rule in enumerate(rules):
+        query = filter_query(rule["filter"])
+        try:
+            size = expansion(query)
+        except ValueError as error:
+            print(f"rule {index}: cannot parse ({error}): {query[:100]}")
+            bad += 1
+            continue
+        worst = max(worst, size)
+        over = size > limit
+        bad += over
+        if over or show_all:
+            labels = ",".join(rule.get("actions", {}).get("labels", [])) or "-"
+            print(f"rule {index:3d} {'OVER ' if over else 'ok   '} expansion {size:>8} "
+                  f"len {len(query):5d}  {labels}  {query[:70]}")
+    print(f"{len(rules)} rules, largest expansion {worst}, {bad} over {limit}")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

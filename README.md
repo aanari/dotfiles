@@ -10,9 +10,21 @@ My dotfiles are managed by [fresh].
 
 ## Gmail filters
 
-Gmail filters are managed declaratively with `gmail-filter-apply`. The real
-configuration stays private at `~/.config/gmail-filters/filters.toml`; this
-public repository contains only an example.
+Gmail filters are now managed with [gmailctl]; its config stays private in
+`~/.config/gmailctl`. Before `gmailctl apply`, run `gmailctl-check`: Gmail
+accepts a filter whose query multiplies out too far (a negated group of
+`(from:x subject:y)` pairs doubles per pair), and its query still matches in
+search, but Gmail silently never runs it on incoming mail. The script prints
+each rule's expansion and fails above 128; 256 was measured to run, 512 not.
+
+```sh
+gmailctl-check && gmailctl --config ~/.config/gmailctl apply
+```
+
+The older tooling below (`gmail-filter-apply`, `gmail-inbox-analyze`) is
+superseded and kept for reference. It managed a private
+`~/.config/gmail-filters/filters.toml`; this public repository contains only an
+example.
 
 After authenticating with `gws-auth-gmail-settings`, import the current Gmail
 state once:
@@ -41,3 +53,4 @@ gmail-filter-apply --prune --apply
 than treating inferred categories as policy.
 
 [fresh]: http://freshshell.com
+[gmailctl]: https://github.com/mbrt/gmailctl
