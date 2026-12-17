@@ -90,10 +90,6 @@
   algorithm = histogram
   compactionHeuristic = true
 
-[branch "main"]
-  remote = origin
-  merge = refs/heads/main
-
 [user]
   name = Ali Anari
   # GitHub's private address for this account: commits made with it are
