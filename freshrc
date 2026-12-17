@@ -28,7 +28,9 @@ fresh tmux-plugins/tpm . --file=~/.tmux/plugins/tpm/
 # a fresh link. fresh_after_build runs bin/claude-settings-sync instead.
 fresh config/claude/CLAUDE.md --file=~/.claude/CLAUDE.md
 fresh config/codex/AGENTS.md --file=~/.codex/AGENTS.md
-fresh config/codex/config.toml --file=~/.codex/config.toml
+# ~/.codex/config.toml is merged the same way (bin/codex-config-sync): Codex
+# writes it when a project is trusted or an MCP server is added, and herdr's
+# installer edits it in place, which fails on fresh's read-only copy.
 fresh config/codex/abliteration.config.toml --file=~/.codex/abliteration.config.toml
 fresh config/codex/rules --file=~/.codex/rules/
 fresh config/codex/evals --file=~/.codex/evals/
@@ -209,4 +211,5 @@ fresh_after_build() {
 	~/bin/claude-settings-sync
 	~/bin/claude-settings-sync "${FRESH_LOCAL:-$HOME/.dotfiles}/config/antigravity/settings.json" \
 		~/.gemini/antigravity-cli/settings.json
+	~/bin/codex-config-sync
 }

@@ -62,6 +62,9 @@ pass "gmail helper tests"
 python3 -m unittest discover -s tests -p 'test_claude_*.py'
 pass "claude settings sync tests"
 
+python3 -m unittest discover -s tests -p 'test_codex_config_*.py'
+pass "codex config sync tests"
+
 login_python="$(env -i HOME="$HOME" TERM=dumb zsh -lic 'print -r -- ${commands[python3]}' 2>/dev/null | tail -1)"
 if [[ -x /opt/homebrew/bin/python3 && "$login_python" != /opt/homebrew/bin/python3 ]]; then
   fail "login shells resolve python3 to $login_python, not Homebrew's (PATH order)"

@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""Merge the tracked Codex config into ~/.codex/config.toml.
+
+~/.codex/config.toml cannot be a fresh symlink, for the same reason as
+~/.claude/settings.json (see bin/claude-settings-sync). fresh's build copies are
+read-only, so a tool that edits the file in place fails ("Permission denied":
+`herdr integration install codex` does this), and one that saves by rename
+replaces the link, after which the next `fresh` stops with "already exists".
+Codex itself writes here when a project is trusted, a notice is dismissed, or
+`codex mcp add` runs. So the file is merged rather than linked:
+
+  * config/codex/config.toml in the dotfiles owns every key it names.
+  * Codex and other tools own everything else in the live file.
+
+Tables are merged key by key; for anything else (strings, numbers, arrays) the
+tracked value wins. A key deleted from the tracked file therefore stays in the
+live file until removed there too.
+
+The tracked file is copied as text, comments and all. Keys only the live file
+has are added to it: a plain value goes at the end of its table's section, a
+new table goes at the end of the file. The result is parsed back and must equal
+the merge, or nothing is written. Run by fresh_after_build; safe to run any
+time, and it writes only on a change. A live file that is not valid TOML is
+left alone and reported, never overwritten.
+
+Usage: codex-config-sync [TRACKED LIVE]
+"""
+
+import os
+import sys
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python < 3.11, e.g. Apple's /usr/bin/python3
+    if __name__ != "__main__":
+        raise
+    _newer = "/opt/homebrew/bin/python3"
+    if not os.environ.get("CODEX_CONFIG_SYNC_REEXEC") and os.access(_newer, os.X_OK):
+        os.environ["CODEX_CONFIG_SYNC_REEXEC"] = "1"
+        os.execv(_newer, [_newer, os.path.abspath(__file__), *sys.argv[1:]])
+    sys.exit("codex-config-sync: needs Python 3.11 or newer (for tomllib)")
+
+import datetime
+import json
+import math
+import re
+import tempfile
+from pathlib import Path
+
+BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
+# A table header at the start of a line. Indented headers are valid TOML but
+# would be ambiguous with lines inside multi-line arrays; the tracked file
+# does not indent them, and the round-trip check catches anything missed.
+HEADER = re.compile(r"^(\[\[?)\s*(.*?)\s*(\]\]?)\s*(?:#.*)?$")
+
+
+def merge(live, tracked):
+    out = dict(live)
+    for key, value in tracked.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+def additions(live, tracked, path=()):
+    """Yield (table path, key, value) for each key the live file adds."""
+    for key, value in live.items():
+        if key not in tracked:
+            yield path, key, value
+        elif isinstance(value, dict) and isinstance(tracked[key], dict):
+            yield from additions(value, tracked[key], path + (key,))
+
+
+def toml_key(key):
+    return key if BARE_KEY.match(key) else json.dumps(key, ensure_ascii=False)
+
+
+def dotted(path):
+    return ".".join(toml_key(part) for part in path)
+
+
+def toml_value(value):
+    # bool first: it is a subclass of int.
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "nan"
+        if math.isinf(value):
+            return "inf" if value > 0 else "-inf"
+        return repr(value)
+    if isinstance(value, str):
+        # JSON string escapes (\" \\ \n \t \uXXXX) are all valid TOML.
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, (datetime.datetime, datetime.date, datetime.time)):
+        return value.isoformat()
+    if isinstance(value, list):
+        return "[" + ", ".join(toml_value(item) for item in value) + "]"
+    if isinstance(value, dict):
+        if not value:
+            return "{}"
+        return "{ " + ", ".join(f"{toml_key(k)} = {toml_value(v)}" for k, v in value.items()) + " }"
+    raise TypeError(f"cannot write {type(value).__name__} as TOML")
+
+
+def is_table_array(value):
+    return isinstance(value, list) and value and all(isinstance(item, dict) for item in value)
+
+
+def table_lines(path, table, header=True):
+    """[path] with its plain values, then each sub-table as its own section.
+    A table holding only sub-tables gets no header of its own, as TOML allows."""
+    lines = []
+    nested = []
+    for key, value in table.items():
+        if isinstance(value, dict) or is_table_array(value):
+            nested.append((key, value))
+        else:
+            lines.append(f"{toml_key(key)} = {toml_value(value)}")
+    if header and (lines or not nested):
+        lines.insert(0, f"[{dotted(path)}]")
+    for key, value in nested:
+        if lines:
+            lines.append("")
+        if isinstance(value, dict):
+            lines.extend(table_lines(path + (key,), value))
+        else:
+            lines.extend(table_array_lines(path + (key,), value))
+    return lines
+
+
+def table_array_lines(path, items):
+    lines = []
+    for index, item in enumerate(items):
+        if index:
+            lines.append("")
+        lines.append(f"[[{dotted(path)}]]")
+        body = table_lines(path, item, header=False)
+        if body and not body[0]:
+            body = body[1:]
+        lines.extend(body)
+    return lines
+
+
+def header_path(opener, inner):
+    """The key path of a [header] or [[header]], parsed by tomllib itself."""
+    closer = "]]" if opener == "[[" else "]"
+    try:
+        node = tomllib.loads(f"{opener}{inner}{closer}\n")
+    except tomllib.TOMLDecodeError:
+        return None
+    path = []
+    while isinstance(node, dict) and len(node) == 1:
+        key, node = next(iter(node.items()))
+        path.append(key)
+        if isinstance(node, list):
+            break
+    return tuple(path)
+
+
+def sections(lines):
+    """[(path or None for the root, is array, header index, end index)]."""
+    found = [(None, False, -1)]
+    for index, line in enumerate(lines):
+        match = HEADER.match(line)
+        if match and (match.group(1) == "[[") == (match.group(3) == "]]"):
+            path = header_path(match.group(1), match.group(2))
+            if path is not None:
+                found.append((path, match.group(1) == "[[", index))
+    out = []
+    for position, (path, is_array, start) in enumerate(found):
+        end = found[position + 1][2] if position + 1 < len(found) else len(lines)
+        out.append((() if path is None else path, is_array, start, end))
+    return out
+
+
+def body_end(lines, start, end):
+    """Just past a section's last key line, so the comments that lead into
+    the next section stay attached to it."""
+    last = start
+    for index in range(start + 1, end):
+        stripped = lines[index].strip()
+        if stripped and not stripped.startswith("#"):
+            last = index
+    return last + 1
+
+
+def render(tracked_text, tracked, live):
+    lines = tracked_text.splitlines()
+    while lines and not lines[-1].strip():
+        lines.pop()
+    found = sections(lines)
+    tables = {}  # table path -> (header index, end index); the root is ()
+    for path, is_array, start, end in found:
+        if not is_array:
+            tables.setdefault(path, (start, end))
+    headers = [path for path, _, start, _ in found if start >= 0]
+
+    inserts = {}  # line index -> lines to put before it
+    new_tables = []  # (path, value) for tables only the live file has
+    loose = {}  # table path -> {key: value} for a table with no header here
+    for path, key, value in additions(live, tracked):
+        if isinstance(value, dict) or is_table_array(value):
+            new_tables.append((path + (key,), value))
+        elif path in tables:
+            start, end = tables[path]
+            line = f"{toml_key(key)} = {toml_value(value)}"
+            inserts.setdefault(body_end(lines, start, end), []).append(line)
+        elif any(header[:len(path)] == path for header in headers):
+            # A table created only as the parent of [parent.child] headers,
+            # like `projects`. A header of its own after them is valid TOML.
+            loose.setdefault(path, {})[key] = value
+        else:
+            # A table made by dotted keys (`a.b = 1`) in an enclosing
+            # section: add a dotted key there too.
+            owner = max((p for p in tables if path[:len(p)] == p), key=len)
+            start, end = tables[owner]
+            line = f"{dotted(path[len(owner):] + (key,))} = {toml_value(value)}"
+            inserts.setdefault(body_end(lines, start, end), []).append(line)
+
+    out = []
+    for index, line in enumerate(lines):
+        out.extend(inserts.get(index, []))
+        out.append(line)
+    out.extend(inserts.get(len(lines), []))
+
+    appended = []
+    for path, table in loose.items():
+        appended.append(table_lines(path, table))
+    for path, value in new_tables:
+        if isinstance(value, dict):
+            appended.append(table_lines(path, value))
+        else:
+            appended.append(table_array_lines(path, value))
+    if appended:
+        out.extend(["", "# ---- Kept from the live file: set by Codex or another tool, not by",
+                    "# config/codex/config.toml in the dotfiles. Move a setting there to track it."])
+        for block in appended:
+            out.append("")
+            out.extend(block)
+    return "\n".join(out) + "\n"
+
+
+def write_atomic(path, text, mode):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".config-", suffix=".toml.tmp")
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def main(argv):
+    if len(argv) == 3:
+        tracked_path, live_path = Path(argv[1]), Path(argv[2])
+    elif len(argv) == 1:
+        dotfiles = Path(os.environ.get("DOTFILES", Path.home() / ".dotfiles"))
+        codex_home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
+        tracked_path = dotfiles / "config" / "codex" / "config.toml"
+        live_path = codex_home / "config.toml"
+    else:
+        sys.stderr.write(__doc__.rsplit("Usage: ", 1)[1])
+        return 2
+
+    tracked_text = tracked_path.read_text()
+    tracked = tomllib.loads(tracked_text)
+    before = live_path.read_text() if live_path.exists() else ""
+    try:
+        live = tomllib.loads(before)
+    except tomllib.TOMLDecodeError as error:
+        sys.stderr.write(f"codex-config-sync: {live_path} is not valid TOML, left alone: {error}\n")
+        return 1
+
+    merged = render(tracked_text, tracked, live)
+    try:
+        ok = tomllib.loads(merged) == merge(live, tracked)
+    except tomllib.TOMLDecodeError:
+        ok = False
+    if not ok:
+        sys.stderr.write(f"codex-config-sync: could not merge {live_path} into valid TOML, left alone\n")
+        return 1
+
+    # Also rewrite a leftover symlink from the old fresh link, so the live
+    # file becomes Codex's own. Keep a real file's mode; fresh's copies were
+    # 0400, which would leave the new file read-only, so those become 0600.
+    if merged != before or live_path.is_symlink():
+        mode = 0o600
+        if live_path.exists() and not live_path.is_symlink():
+            mode = (live_path.stat().st_mode & 0o777) | 0o600
+        write_atomic(live_path, merged, mode)
+        print(f"codex-config-sync: updated {live_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
