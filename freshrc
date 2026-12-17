@@ -62,6 +62,12 @@ fresh config/herdr/config.toml --file=~/.config/herdr/config.toml
 # bin/slk-config-sync).
 fresh config/slk/themes --file=~/.config/slk/themes/
 
+# btop: config and themes, linked separately so ~/.config/btop itself stays
+# writable for btop.log. btop.conf turns off save_config_on_exit, so btop
+# never tries to write through the read-only link.
+fresh config/btop/btop.conf --file=~/.config/btop/btop.conf
+fresh config/btop/themes --file=~/.config/btop/themes/
+
 fresh config/delta.gitconfig --file=~/.config/delta.gitconfig
 fresh config/flake8 --file=~/.config/flake8
 fresh config/hammerspoon --file=~/.hammerspoon/

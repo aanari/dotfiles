@@ -1,0 +1,60 @@
+# One Light for btop, from the base46 one_light palette nvim uses
+# (NvChad base46/themes/one_light.lua), to match nvim, Ghostty and slk.
+# btop.conf sets theme_background = false, so main_bg only applies if that is
+# turned back on.
+
+theme[main_bg]="#fafafa"
+theme[main_fg]="#383a42"
+theme[title]="#383a42"
+theme[hi_fg]="#4078f2"
+theme[selected_bg]="#dadadb"
+theme[selected_fg]="#202227"
+theme[inactive_fg]="#a2a2a3"
+theme[graph_text]="#696c77"
+theme[meter_bg]="#dadadb"
+theme[proc_misc]="#0b8ec6"
+
+# Box outlines.
+theme[cpu_box]="#4078f2"
+theme[mem_box]="#50a14f"
+theme[net_box]="#a626a4"
+theme[proc_box]="#c18401"
+theme[div_line]="#d4d4d5"
+
+# Gradients run from low (start) to high (end); all dark enough to read on a
+# light background.
+theme[temp_start]="#50a14f"
+theme[temp_mid]="#c18401"
+theme[temp_end]="#d84a3d"
+
+theme[cpu_start]="#50a14f"
+theme[cpu_mid]="#c18401"
+theme[cpu_end]="#d84a3d"
+
+theme[free_start]="#7eca9c"
+theme[free_mid]="#50a14f"
+theme[free_end]="#3b7d3a"
+
+theme[cached_start]="#519aba"
+theme[cached_mid]="#4078f2"
+theme[cached_end]="#2c5cc5"
+
+theme[available_start]="#dea95f"
+theme[available_mid]="#c18401"
+theme[available_end]="#986801"
+
+theme[used_start]="#f07178"
+theme[used_mid]="#d84a3d"
+theme[used_end]="#a8342a"
+
+theme[download_start]="#a28dcd"
+theme[download_mid]="#8e79b9"
+theme[download_end]="#a626a4"
+
+theme[upload_start]="#7eca9c"
+theme[upload_mid]="#0b8ec6"
+theme[upload_end]="#0070a8"
+
+theme[process_start]="#4078f2"
+theme[process_mid]="#a626a4"
+theme[process_end]="#d84a3d"

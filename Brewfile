@@ -25,7 +25,7 @@ brew "ripgrep"      # Better grep
 brew "sd"           # Better sed
 brew "dust"         # Better du
 brew "procs"        # Better ps
-brew "bottom"       # Better top
+brew "btop"         # Better top: every core, memory, Apple GPU, processes
 brew "zoxide"       # Better cd
 brew "delta"        # Better diff
 
@@ -85,7 +85,7 @@ brew "lazydocker"
 
 # Utilities
 brew "tree"
-brew "htop"
+brew "macmon"       # Apple Silicon: P/E core clusters, GPU, power draw (no sudo)
 brew "ncdu"
 brew "tldr"
 brew "pandoc"
