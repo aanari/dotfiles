@@ -6,7 +6,7 @@
     "defaultMode": "bypassPermissions",
     "allow": [
       "Read", "Edit", "Write", "Grep", "Glob",
-      "Bash", "WebFetch", "mcp__*"
+      "Bash", "WebFetch"
     ]
   },
   "attribution": {
