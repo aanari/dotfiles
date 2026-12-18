@@ -12,7 +12,9 @@
 # Left out: what a December 2026 review found unused (apps never opened,
 # tools never run), games and emulators, TurboTax, jailbreak tools,
 # benchmarks, and deprecated casks (Alacritty, Chromium, chromedriver and
-# others). Containers run on Apple's container, not Docker.
+# others). Containers run on Apple's container, not Docker Desktop.
+# Before dropping a tool, check Claude sessions' commands too, not only shell
+# history: they run tools that are never typed ("used by Claude in Alpha").
 
 # Taps. Homebrew loads a third-party tap's packages only once each is trusted;
 # bin/new-mac trusts exactly the ones named below.
@@ -48,6 +50,7 @@ brew "anomalyco/tap/opencode"
 # Git and GitHub
 brew "gh"           # GitHub CLI
 brew "lazygit"
+brew "gitleaks"     # used by Claude in Alpha
 
 # Editors and docs
 brew "neovim"
@@ -68,17 +71,20 @@ brew "rbenv"
 brew "pipx"
 brew "pnpm"
 brew "pytest"
+brew "elan-init"    # Lean; used by Claude in Alpha (toolchains in ~/.elan)
 
 # Build tools
 brew "cmake"
 brew "bazel"
 brew "bear"
 brew "clang-format"
+brew "gradle"       # used by Claude in Alpha
 brew "include-what-you-use"
 
 # Apple platforms
 brew "cocoapods"
 brew "fastlane"
+brew "swift-protobuf" # protoc-gen-swift; used by Claude in Alpha
 
 # Data
 brew "jq"
@@ -94,14 +100,19 @@ brew "supabase"
 
 # Cloud and network
 brew "awscli"
+brew "cloud-sql-proxy" # Alpha's database; used by Claude in Alpha
+brew "k6"           # load testing; used by Claude in Alpha
+brew "rclone"       # used by Claude in Alpha
 brew "stripe/stripe-cli/stripe"
 brew "wget"
 brew "serve"        # static file server
 brew "hugo"
 
-# Containers: Apple's container, not Docker
+# Containers: Apple's container, with socktainer serving Docker's API on it
 brew "container"
-brew "socktainer"   # Docker API on Apple's container, for tools that expect Docker
+brew "socktainer"
+brew "docker"         # the CLI and compose plugin; used by Claude in Alpha
+brew "docker-compose"
 
 # Google and mail
 brew "gmailctl"     # Gmail filters; config in the private dotfiles
