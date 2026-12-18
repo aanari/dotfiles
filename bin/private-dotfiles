@@ -245,28 +245,31 @@ def place_dirs(source_pattern, dest_pattern):
     return done
 
 
-def place_defaults(source, domain, take_back):
+def place_defaults(source, domain, take_settings):
     current = subprocess.run(["defaults", "export", domain, "-"], capture_output=True)
     if current.returncode or not current.stdout.strip():
         if source.is_file():
             subprocess.run(["defaults", "import", domain, str(source)], check=True)
             return [f"loaded {domain} settings"]
         return []
-    if take_back and (not source.is_file() or source.read_bytes() != current.stdout):
+    if take_settings and (not source.is_file() or source.read_bytes() != current.stdout):
         source.parent.mkdir(parents=True, exist_ok=True)
         source.write_bytes(current.stdout)
         return [f"took {domain} settings into the checkout"]
     return []
 
 
-def put_in_place(take_back=True):
+def put_in_place(take_back=True, take_settings=False):
+    """take_settings: export app settings into the checkout, which only save
+    does. Every Mac keeps its own settings once loaded, so a plain run on one
+    (fresh runs it) must not overwrite the copy another Mac saved."""
     problems = 0
     for kind, source, dest in entries():
         try:
             if kind == "dirs":
                 lines = place_dirs(source, dest)
             elif kind == "defaults":
-                lines = place_defaults(source, dest, take_back)
+                lines = place_defaults(source, dest, take_settings)
             else:
                 lines = place_file(source, dest, kind == "copy", take_back)
             for line in lines:
@@ -308,7 +311,7 @@ def cmd_place():
 
 def cmd_save(message):
     need_checkout()
-    status = put_in_place()
+    status = put_in_place(take_settings=True)
     pushed = commit_and_push(message or f"Save from {HOST}")
     print("private-dotfiles: saved and pushed" if pushed else "private-dotfiles: nothing to save")
     return status

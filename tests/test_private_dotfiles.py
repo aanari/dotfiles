@@ -222,7 +222,9 @@ class PrivateDotfilesTest(unittest.TestCase):
         self.assertEqual((self.prefs / "com.example.Tiler").read_text(), "<plist>from the repo</plist>\n")
         (self.prefs / "com.example.Tiler").write_text("<plist>changed in the app</plist>\n")
         self.run_tool("sync")  # the background job leaves settings alone
+        self.run_tool()  # and so does a plain run, which fresh does on every build
         self.assertEqual((self.checkout / "prefs" / "tiler.plist").read_text(), "<plist>from the repo</plist>\n")
+        self.assertEqual((self.prefs / "com.example.Tiler").read_text(), "<plist>changed in the app</plist>\n")
         result = self.run_tool("save", "Settings")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.checkout / "prefs" / "tiler.plist").read_text(), "<plist>changed in the app</plist>\n")
