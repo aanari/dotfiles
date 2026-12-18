@@ -37,14 +37,26 @@ clean_terminal_output() {
   '
 }
 
+# Run zsh on a terminal of its own and read everything it prints until it
+# exits. (script, used before, could hang up on zsh before it finished.)
 run_tty_zsh() {
-  local command="$1"
-
-  if script -q /dev/null true >/dev/null 2>&1; then
-    script -q /dev/null zsh -ic "$command" 2>/dev/null </dev/null | clean_terminal_output
-  else
-    script -q -e -c "zsh -ic '$command'" /dev/null 2>/dev/null | clean_terminal_output
-  fi
+  python3 -c '
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("zsh", ["zsh", "-ic", sys.argv[1]])
+out = b""
+while True:
+    try:
+        data = os.read(fd, 65536)
+    except OSError:
+        break
+    if not data:
+        break
+    out += data
+os.waitpid(pid, 0)
+sys.stdout.buffer.write(out)
+' "$1" | clean_terminal_output
 }
 
 pass "running fresh"

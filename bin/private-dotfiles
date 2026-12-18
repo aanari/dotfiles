@@ -79,8 +79,13 @@ def git(*args):
     return subprocess.run(["git", *args], capture_output=True, text=True, env=env)
 
 
-def first_line(result):
-    return (result.stderr or result.stdout).strip().splitlines()[-1:] or ["no output"]
+def git_error(result):
+    """The line of git's output that says what went wrong, not its advice."""
+    lines = [l.strip() for l in (result.stderr or result.stdout).splitlines() if l.strip()]
+    for line in lines:
+        if "denied" in line or line.startswith(("fatal:", "error:", "! [")):
+            return line
+    return lines[0] if lines else "no output"
 
 
 def fetch():
@@ -90,7 +95,7 @@ def fetch():
             raise Error(f"{tilde(CHECKOUT)} exists but is not a git checkout")
         cloned = git("clone", "-q", REMOTE, str(CHECKOUT))
         if cloned.returncode:
-            print(f"private-dotfiles: could not clone {REMOTE} ({first_line(cloned)[0]}); "
+            print(f"private-dotfiles: could not clone {REMOTE} ({git_error(cloned)}); "
                   "skipped. Run private-dotfiles again once GitHub access works.")
             return False
         os.chmod(CHECKOUT, 0o700)
@@ -102,7 +107,7 @@ def fetch():
         # Never leave a half-done rebase behind for the next run to trip on.
         if (CHECKOUT / ".git" / "rebase-merge").exists() or (CHECKOUT / ".git" / "rebase-apply").exists():
             git("-C", str(CHECKOUT), "rebase", "--abort")
-        print(f"private-dotfiles: could not pull ({first_line(pulled)[0]}); using what is checked out")
+        print(f"private-dotfiles: could not pull ({git_error(pulled)}); using what is checked out")
         return None
     return True
 
@@ -278,14 +283,14 @@ def commit_and_push(message):
     if git("-C", str(CHECKOUT), "diff", "--cached", "--quiet").returncode:
         committed = git("-C", str(CHECKOUT), "commit", "-q", "-m", message)
         if committed.returncode:
-            raise Error(f"commit failed: {first_line(committed)[0]}")
+            raise Error(f"commit failed: {git_error(committed)}")
     ahead = git("-C", str(CHECKOUT), "rev-list", "--count", "@{upstream}..HEAD")
     if ahead.returncode == 0 and ahead.stdout.strip() == "0":
         return False
     # Also pushes a commit an earlier save made but could not push.
     pushed = git("-C", str(CHECKOUT), "push", "-q")
     if pushed.returncode:
-        raise Error(f"saved locally but could not push ({first_line(pushed)[0]}); "
+        raise Error(f"saved locally but could not push ({git_error(pushed)}); "
                     "run private-dotfiles save again")
     return True
 
