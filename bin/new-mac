@@ -11,6 +11,7 @@
 #                over HTTPS (the private ones then wait); for a rehearsal in a VM
 #   --dry-run    show which steps would run, and change nothing
 #   --trust      only trust the third-party packages the Brewfile names
+#   BREWFILE=... use another Brewfile, such as a smaller one for a rehearsal
 #
 # Steps:
 #   1. Xcode command line tools (git, compilers)
@@ -156,20 +157,20 @@ install_rust() {
 trust_brewfile() {
 	local kind name
 	# Tap first, so trust can see the package.
-	sed -nE 's#^tap "([^"]+)".*#\1#p' "$DOTFILES/Brewfile" | while read -r name; do
+	sed -nE 's#^tap "([^"]+)".*#\1#p' "${BREWFILE:-$DOTFILES/Brewfile}" | while read -r name; do
 		brew tap "$name" >/dev/null 2>&1 || echo "could not tap $name"
 	done
 	# Then trust exactly the third-party packages named (owner/tap/name), not whole taps.
-	sed -nE 's#^(brew|cask) "([^"/]+/[^"/]+/[^"]+)".*#\1 \2#p' "$DOTFILES/Brewfile" | while read -r kind name; do
+	sed -nE 's#^(brew|cask) "([^"/]+/[^"/]+/[^"]+)".*#\1 \2#p' "${BREWFILE:-$DOTFILES/Brewfile}" | while read -r kind name; do
 		if [ "$kind" = brew ]; then kind=formula; fi
 		brew trust "--$kind" "$name" >/dev/null 2>&1 || echo "could not trust $name"
 	done
 }
-have_bundle() { brew bundle check --no-upgrade --file "$DOTFILES/Brewfile"; }
+have_bundle() { brew bundle check --no-upgrade --file "${BREWFILE:-$DOTFILES/Brewfile}"; }
 run_bundle() {
 	trust_brewfile
 	echo "App Store apps install only once you are signed in to the App Store (open -a 'App Store')."
-	brew bundle --no-upgrade --file "$DOTFILES/Brewfile"
+	brew bundle --no-upgrade --file "${BREWFILE:-$DOTFILES/Brewfile}"
 }
 
 # 7. fresh, which also runs bin/private-dotfiles
