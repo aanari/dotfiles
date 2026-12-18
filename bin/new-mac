@@ -19,10 +19,12 @@
 #   3. An SSH key for this Mac, and GitHub sign-in with gh, which adds the key
 #   4. The dotfiles, cloned to ~/.dotfiles
 #   5. Rust through rustup (the Brewfile's cargo entries need it)
-#   6. The Brewfile: trust the third-party packages it names, then brew bundle
+#   6. The Brewfile, App Store apps aside: trust the third-party packages it
+#      names, then brew bundle
 #   7. fresh, which links the dotfiles and pulls the private dotfiles
 #   8. pipx tools, Claude Code, and the moshi-hook service
 #   9. macOS settings: macos.sh, and macos-always-on.sh with --always-on
+#  10. App Store apps, once you are signed in to the App Store
 # Last, it lists what only you can do: sign-ins and a few manual installs.
 # Bash 3.2 (what macOS ships) runs it, since nothing else exists yet.
 
@@ -57,6 +59,7 @@ for arg in "$@"; do
 done
 
 FAILED=""
+STATUS=0
 heading() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
 # step NAME CHECK ACTION: run ACTION unless CHECK (a function) succeeds.
@@ -166,11 +169,13 @@ trust_brewfile() {
 		brew trust "--$kind" "$name" >/dev/null 2>&1 || echo "could not trust $name"
 	done
 }
-have_bundle() { brew bundle check --no-upgrade --file "${BREWFILE:-$DOTFILES/Brewfile}"; }
+# App Store apps wait for their own step: until you are signed in to the App
+# Store, mas waits forever instead of failing.
+mas_ids() { sed -nE 's#^mas ".*id: *([0-9]+).*#\1#p' "${BREWFILE:-$DOTFILES/Brewfile}" | tr '\n' ' '; }
+have_bundle() { HOMEBREW_BUNDLE_MAS_SKIP="$(mas_ids)" brew bundle check --no-upgrade --file "${BREWFILE:-$DOTFILES/Brewfile}"; }
 run_bundle() {
 	trust_brewfile
-	echo "App Store apps install only once you are signed in to the App Store (open -a 'App Store')."
-	brew bundle --no-upgrade --file "${BREWFILE:-$DOTFILES/Brewfile}"
+	HOMEBREW_BUNDLE_MAS_SKIP="$(mas_ids)" brew bundle --no-upgrade --file "${BREWFILE:-$DOTFILES/Brewfile}"
 }
 
 # 7. fresh, which also runs bin/private-dotfiles
@@ -202,6 +207,21 @@ apply_macos() { bash "$DOTFILES/macos.sh" && mkdir -p "$STATE" && touch "$STATE/
 have_always_on() { [ "$ALWAYS_ON" = 0 ] || [ -f "$STATE/always-on.done" ]; }
 apply_always_on() { bash "$DOTFILES/macos-always-on.sh" && mkdir -p "$STATE" && touch "$STATE/always-on.done"; }
 
+# 10. App Store apps, last: they need you signed in to the App Store
+have_mas() { [ -z "$(mas_ids)" ] || brew bundle check --no-upgrade --file "${BREWFILE:-$DOTFILES/Brewfile}"; }
+install_mas() {
+	if [ ! -t 0 ]; then
+		echo "Skipped: sign in to the App Store, then run new-mac again."
+		return 1
+	fi
+	open -a "App Store"
+	printf 'Sign in to the App Store (it just opened), then press Enter; or type s to skip: '
+	local answer
+	read -r answer
+	[ "$answer" = s ] && return 1
+	brew bundle --no-upgrade --file "${BREWFILE:-$DOTFILES/Brewfile}"
+}
+
 use_brew
 use_cargo
 if [ "$TRUST_ONLY" = 1 ]; then
@@ -220,19 +240,21 @@ step "fresh and the private dotfiles" have_fresh run_fresh
 step "pipx tools, Claude Code, moshi-hook" have_extras install_extras
 step "macOS settings (macos.sh)" have_macos apply_macos
 step "Always-on settings (macos-always-on.sh)" have_always_on apply_always_on
+step "App Store apps" have_mas install_mas
 
 [ "$DRY_RUN" = 1 ] && exit 0
 
 if [ -n "$FAILED" ]; then
 	heading "Not finished"
 	printf 'These steps need another run of new-mac:%s\n' "$FAILED"
+	STATUS=1
 fi
 
 heading "Left for you"
 [ "$NO_GITHUB" = 1 ] && echo "First: sign in to GitHub (gh auth login -p ssh), then run new-mac again for the private dotfiles."
 cat <<'EOF'
 Sign in (each once):
-  - App Store, then run new-mac again for the App Store apps
+  - App Store, if new-mac skipped it: then run new-mac again for the App Store apps
   - 1Password, with Settings > Developer > Integrate with 1Password CLI on (op)
   - Tailscale (from the App Store)
   - Claude: claude-as add (opens the browser once per account)
@@ -256,3 +278,4 @@ Install by hand (no Homebrew or App Store install):
   - avm, if you need it: cargo install --git https://github.com/coral-xyz/anchor avm
 PragmataPro comes from the private dotfiles, already in place.
 EOF
+exit "$STATUS"

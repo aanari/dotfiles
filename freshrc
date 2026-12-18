@@ -220,7 +220,6 @@ fresh jasoncodes/dotfiles bin/pidof
 fresh jasoncodes/dotfiles bin/loop
 fresh jasoncodes/dotfiles bin/vimdiff
 fresh jasoncodes/dotfiles bin/vol
-fresh jasoncodes/dotfiles bin/wemux/\*
 fresh junegunn/fzf bin/fzf-tmux
 fresh k4rthik/git-cal git-cal
 fresh LuRsT/hr hr
