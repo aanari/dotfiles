@@ -215,7 +215,7 @@ Grant (System Settings > Privacy & Security):
   - Full Disk Access to Ghostty, for tapback and imsg
 Install by hand (no Homebrew or App Store install):
   - Antigravity CLI: https://antigravity.google/docs/install, then agy login
-  - FluffyChat, Firefoo, Stacher, RDM, Muse, Blackmagic Proxy Generator, WSJ Print
+  - Muse and Firefoo
   - avm, if you need it: cargo install --git https://github.com/coral-xyz/anchor avm
-Fonts that need a licence come from the private dotfiles, already in place.
+PragmataPro comes from the private dotfiles, already in place.
 EOF
