@@ -73,7 +73,6 @@ fresh config/flake8 --file=~/.config/flake8
 fresh config/hammerspoon --file=~/.hammerspoon/
 fresh config/ipython --file=~/.ipython/
 fresh config/irssi --file=~/.irssi/
-fresh config/lazydocker/config.yml --file=~/.config/lazydocker/config.yml
 fresh config/lazygit/config.yml --file=~/.config/lazygit/config.yml
 fresh config/lemonade.toml --file=~/.config/lemonade.toml
 fresh config/lsd --file=~/.config/lsd/
@@ -199,9 +198,8 @@ fresh config/nvim/lua/plugins/init.lua --file=~/.config/nvim/lua/plugins/init.lu
 fresh config/ghostty --file=~/.config/ghostty/
 fresh terminal/wezterm.lua --file=~/.wezterm.lua
 
-# ~/.config/zellij and ~/.config/rex: hand-written configs; the apps keep
-# other state beside them, so link only these files
-fresh config/zellij/config.kdl --file=~/.config/zellij/config.kdl
+# ~/.config/rex: a hand-written config; Rex keeps other state beside it, so
+# link only this file
 fresh config/rex/init.lua --file=~/.config/rex/init.lua
 
 # ~/.config/tapback (it keeps seen.toml there, so link only the config)

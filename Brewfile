@@ -124,11 +124,9 @@ brew "serve"        # static file server
 brew "janreges/tap/siteone-crawler"
 brew "hugo"
 
-# Containers
-brew "docker"
-brew "docker-compose"
-brew "lazydocker"
-brew "socktainer"   # Docker API on Apple's container
+# Containers: Apple's container, not Docker
+brew "container"
+brew "socktainer"   # Docker API on Apple's container, for tools that expect Docker
 
 # Google and mail
 brew "gmailctl"     # Gmail filters; config in the private dotfiles
@@ -167,11 +165,9 @@ cask "iterm2"
 cask "wezterm"
 cask "neovide-app"
 cask "vimr"
-cask "visual-studio-code"  # extensions come back through its Settings Sync
 cask "manaflow-ai/cmux/cmux"
 cask "rex-app"
 cask "vibetunnel"
-cask "orbstack"
 cask "github"
 cask "httpie-desktop"
 cask "charles"
@@ -297,5 +293,4 @@ cargo "cargo-llvm-cov"
 cargo "cargo-zigbuild"
 cargo "lsd"
 cargo "xsv"
-cargo "zellij"
 cargo "zip-password-finder"

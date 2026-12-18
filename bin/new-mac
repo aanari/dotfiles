@@ -211,7 +211,6 @@ Sign in (each once):
   - Gmail filters: gmailctl --config ~/.config/gmailctl init (credentials come
     from the private dotfiles; this only signs in)
   - Slack app, then: slk --add-workspace
-  - VS Code: turn on Settings Sync for its extensions and settings
 Grant (System Settings > Privacy & Security):
   - Full Disk Access to Ghostty, for tapback and imsg
 Install by hand (no Homebrew or App Store install):
