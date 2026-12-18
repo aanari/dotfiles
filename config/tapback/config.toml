@@ -1,0 +1,8 @@
+# tapback, a terminal iMessage client: https://github.com/Davey-Hughes/tapback
+# It reads and sends through imsg on this Mac, so there is no [ssh] table
+# (on another machine, add one with host = "<this Mac>" to reach it over SSH).
+# Every key it does not know is an error, so only documented keys go here.
+
+[ui]
+# Modal Vim motions between panes and Vim editing in compose, like nvim.
+vim = true

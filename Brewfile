@@ -13,6 +13,10 @@
 # gone, and naming it made `brew bundle` fail before checking anything)
 tap "homebrew/services"
 tap "gammons/tap"
+# Homebrew loads a third-party tap's formulae only once trusted; trust just
+# these two: brew trust --formula steipete/tap/imsg davey-hughes/tap/tapback
+tap "steipete/tap"
+tap "davey-hughes/tap"
 
 # Core utilities
 brew "coreutils"
@@ -71,6 +75,11 @@ brew "ffmpeg"
 
 # Shell
 brew "zsh"
+
+# iMessage in the terminal (reads ~/Library/Messages, so the terminal needs
+# Full Disk Access; sending asks once to control Messages)
+brew "steipete/tap/imsg"        # read, watch and send from the command line
+brew "davey-hughes/tap/tapback" # TUI on top of imsg; config/tapback
 
 # Applications (Casks)
 cask "alacritty"

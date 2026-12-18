@@ -199,6 +199,9 @@ fresh config/nvim/lua/plugins/init.lua --file=~/.config/nvim/lua/plugins/init.lu
 fresh config/ghostty --file=~/.config/ghostty/
 fresh terminal/wezterm.lua --file=~/.wezterm.lua
 
+# ~/.config/tapback (it keeps seen.toml there, so link only the config)
+fresh config/tapback/config.toml --file=~/.config/tapback/config.toml
+
 # ~/.config/himalaya/config.toml comes from the private dotfiles (it names
 # the mail login); see bin/private-dotfiles.
 
