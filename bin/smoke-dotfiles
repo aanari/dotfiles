@@ -71,6 +71,16 @@ pass "codex config sync tests"
 python3 -m unittest discover -s tests -p 'test_gmailctl_*.py'
 pass "gmailctl filter check tests"
 
+for script in bin/new-mac macos-always-on.sh; do
+  /bin/bash -n "$script" || fail "$script does not parse under macOS's bash 3.2"
+done
+pass "new-mac scripts parse under bash 3.2"
+
+if command -v brew >/dev/null; then
+  brew bundle list --all --file=Brewfile >/dev/null || fail "Brewfile does not parse"
+  pass "Brewfile parses"
+fi
+
 python3 -m unittest discover -s tests -p 'test_private_*.py'
 pass "private dotfiles tests"
 

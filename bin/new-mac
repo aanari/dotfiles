@@ -1,0 +1,222 @@
+#!/bin/bash
+# Set up a Mac from these dotfiles, starting from nothing. Safe to rerun: each
+# step checks first and skips what is already done, so after fixing whatever
+# stopped it, run it again.
+#
+# On the new Mac, in Terminal:
+#   bash <(curl -fsSL https://raw.githubusercontent.com/aanari/dotfiles/main/bin/new-mac) --always-on
+#
+#   --always-on  also apply macos-always-on.sh, for a Mac that stays on (the Mac mini)
+#   --dry-run    show which steps would run, and change nothing
+#   --trust      only trust the third-party packages the Brewfile names
+#
+# Steps:
+#   1. Xcode command line tools (git, compilers)
+#   2. Homebrew
+#   3. An SSH key for this Mac, and GitHub sign-in with gh, which adds the key
+#   4. The dotfiles, cloned to ~/.dotfiles
+#   5. Rust through rustup (the Brewfile's cargo entries need it)
+#   6. The Brewfile: trust the third-party packages it names, then brew bundle
+#   7. fresh, which links the dotfiles and pulls the private dotfiles
+#   8. pipx tools and Claude Code
+#   9. macOS settings: macos.sh, and macos-always-on.sh with --always-on
+# Last, it lists what only you can do: sign-ins and a few manual installs.
+# Bash 3.2 (what macOS ships) runs it, since nothing else exists yet.
+
+set -u
+
+DOTFILES="${DOTFILES:-$HOME/.dotfiles}"
+REPO="aanari/dotfiles"
+STATE="$HOME/.local/state/new-mac"
+# GitHub's published SSH host key fingerprint (docs.github.com, "GitHub's SSH
+# key fingerprints"), checked before github.com goes into known_hosts.
+GITHUB_ED25519="SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"
+
+ALWAYS_ON=0
+DRY_RUN=0
+TRUST_ONLY=0
+for arg in "$@"; do
+	case "$arg" in
+	--always-on) ALWAYS_ON=1 ;;
+	--dry-run) DRY_RUN=1 ;;
+	--trust) TRUST_ONLY=1 ;;
+	-h | --help)
+		echo "usage: new-mac [--always-on] [--dry-run] [--trust]; see the top of the script"
+		exit 0
+		;;
+	*)
+		echo "new-mac: unknown option $arg" >&2
+		exit 2
+		;;
+	esac
+done
+
+FAILED=""
+heading() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
+
+# step NAME CHECK ACTION: run ACTION unless CHECK (a function) succeeds.
+step() {
+	if "$2" >/dev/null 2>&1; then
+		printf '  done: %s\n' "$1"
+		return 0
+	fi
+	if [ "$DRY_RUN" = 1 ]; then
+		printf '  would run: %s\n' "$1"
+		return 0
+	fi
+	heading "$1"
+	if ! "$3"; then
+		echo "!! $1 did not finish; fix what it says above and run new-mac again"
+		FAILED="$FAILED
+  - $1"
+	fi
+}
+
+use_brew() { [ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)"; }
+use_cargo() { [ -d "$HOME/.cargo/bin" ] && PATH="$HOME/.cargo/bin:$PATH"; }
+
+# 1. Xcode command line tools
+have_clt() { xcode-select -p; }
+install_clt() {
+	xcode-select --install
+	echo "Finish the installer window that opened; waiting for it..."
+	local waited=0
+	until xcode-select -p >/dev/null 2>&1; do
+		sleep 10
+		waited=$((waited + 10))
+		[ "$waited" -ge 3600 ] && return 1
+	done
+}
+
+# 2. Homebrew
+have_brew() { [ -x /opt/homebrew/bin/brew ]; }
+install_brew() {
+	/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" && use_brew
+}
+
+# 3. SSH key and GitHub
+have_github() {
+	gh auth status >/dev/null 2>&1 &&
+		ssh -o BatchMode=yes -o ConnectTimeout=10 -T git@github.com 2>&1 | grep -q 'successfully authenticated'
+}
+setup_github() {
+	command -v gh >/dev/null || brew install gh || return 1
+	mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+	if [ ! -f "$HOME/.ssh/id_ed25519" ]; then
+		echo "A new SSH key for this Mac (a passphrase is stored in the keychain):"
+		ssh-keygen -t ed25519 -f "$HOME/.ssh/id_ed25519" -C "$(scutil --get LocalHostName)" || return 1
+		ssh-add --apple-use-keychain "$HOME/.ssh/id_ed25519"
+	fi
+	if ! ssh-keygen -F github.com >/dev/null 2>&1; then
+		local key
+		key="$(ssh-keyscan -t ed25519 github.com 2>/dev/null)"
+		if [ "$(printf '%s\n' "$key" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}')" != "$GITHUB_ED25519" ]; then
+			echo "github.com's SSH key does not match GitHub's published fingerprint; not trusting it"
+			return 1
+		fi
+		printf '%s\n' "$key" >>"$HOME/.ssh/known_hosts"
+	fi
+	echo "Sign in to GitHub; say yes to uploading the SSH key:"
+	gh auth status >/dev/null 2>&1 || gh auth login --hostname github.com --git-protocol ssh --web || return 1
+	gh config set git_protocol ssh
+	gh alias set co 'pr checkout' --clobber >/dev/null
+	have_github
+}
+
+# 4. The dotfiles
+have_dotfiles() { [ -d "$DOTFILES/.git" ]; }
+clone_dotfiles() { git clone "git@github.com:$REPO.git" "$DOTFILES"; }
+
+# 5. Rust
+have_rust() { [ -x "$HOME/.cargo/bin/cargo" ]; }
+install_rust() {
+	curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path && use_cargo
+}
+
+# 6. The Brewfile
+trust_brewfile() {
+	local kind name
+	# Tap first, so trust can see the package.
+	sed -nE 's#^tap "([^"]+)".*#\1#p' "$DOTFILES/Brewfile" | while read -r name; do
+		brew tap "$name" >/dev/null 2>&1 || echo "could not tap $name"
+	done
+	# Then trust exactly the third-party packages named (owner/tap/name), not whole taps.
+	sed -nE 's#^(brew|cask) "([^"/]+/[^"/]+/[^"]+)".*#\1 \2#p' "$DOTFILES/Brewfile" | while read -r kind name; do
+		if [ "$kind" = brew ]; then kind=formula; fi
+		brew trust "--$kind" "$name" >/dev/null 2>&1 || echo "could not trust $name"
+	done
+}
+have_bundle() { brew bundle check --no-upgrade --file "$DOTFILES/Brewfile"; }
+run_bundle() {
+	trust_brewfile
+	echo "App Store apps install only once you are signed in to the App Store (open -a 'App Store')."
+	brew bundle --no-upgrade --file "$DOTFILES/Brewfile"
+}
+
+# 7. fresh, which also runs bin/private-dotfiles
+have_fresh() { [ -d "$HOME/.fresh/build" ] && [ -d "$HOME/.dotfiles-private/.git" ]; }
+run_fresh() {
+	if [ ! -d "$HOME/.fresh/build" ]; then
+		FRESH_LOCAL_SOURCE="$REPO" bash <(curl -sL https://get.freshshell.com) || return 1
+	fi
+	[ -d "$HOME/.dotfiles-private/.git" ] || "$HOME/bin/private-dotfiles"
+	[ -d "$HOME/.dotfiles-private/.git" ]
+}
+
+# 8. pipx tools and Claude Code
+have_extras() { command -v poetry && [ -x "$HOME/.local/bin/claude" ]; }
+install_extras() {
+	command -v poetry >/dev/null || pipx install poetry || return 1
+	[ -x "$HOME/.local/bin/claude" ] || curl -fsSL https://claude.ai/install.sh | bash
+}
+
+# 9. macOS settings (they can't be read back cheaply, so a marker records them)
+have_macos() { [ -f "$STATE/macos.done" ]; }
+apply_macos() { bash "$DOTFILES/macos.sh" && mkdir -p "$STATE" && touch "$STATE/macos.done"; }
+have_always_on() { [ "$ALWAYS_ON" = 0 ] || [ -f "$STATE/always-on.done" ]; }
+apply_always_on() { bash "$DOTFILES/macos-always-on.sh" && mkdir -p "$STATE" && touch "$STATE/always-on.done"; }
+
+use_brew
+use_cargo
+if [ "$TRUST_ONLY" = 1 ]; then
+	trust_brewfile
+	exit 0
+fi
+
+heading "Setting up $(scutil --get ComputerName 2>/dev/null || hostname)$([ "$DRY_RUN" = 1 ] && echo ' (dry run)')"
+step "Xcode command line tools" have_clt install_clt
+step "Homebrew" have_brew install_brew
+step "SSH key and GitHub sign-in" have_github setup_github
+step "Dotfiles in $DOTFILES" have_dotfiles clone_dotfiles
+step "Rust (rustup)" have_rust install_rust
+step "Brewfile (brew bundle)" have_bundle run_bundle
+step "fresh and the private dotfiles" have_fresh run_fresh
+step "pipx tools and Claude Code" have_extras install_extras
+step "macOS settings (macos.sh)" have_macos apply_macos
+step "Always-on settings (macos-always-on.sh)" have_always_on apply_always_on
+
+[ "$DRY_RUN" = 1 ] && exit 0
+
+if [ -n "$FAILED" ]; then
+	heading "Not finished"
+	printf 'These steps need another run of new-mac:%s\n' "$FAILED"
+fi
+
+heading "Left for you"
+cat <<'EOF'
+Sign in (each once):
+  - App Store, then run new-mac again for the App Store apps
+  - 1Password; Tailscale (from the App Store)
+  - Claude: claude-as add (opens the browser once per account)
+  - Gmail filters: gmailctl --config ~/.config/gmailctl init (credentials come
+    from the private dotfiles; this only signs in)
+  - Slack app, then: slk --add-workspace
+  - VS Code: turn on Settings Sync for its extensions and settings
+Grant (System Settings > Privacy & Security):
+  - Full Disk Access to Ghostty, for tapback and imsg
+Install by hand (no Homebrew or App Store install):
+  - Antigravity CLI: https://antigravity.google/docs/install, then agy login
+  - FluffyChat, Firefoo, Stacher, RDM, Muse, Blackmagic Proxy Generator, WSJ Print
+  - avm, if you need it: cargo install --git https://github.com/coral-xyz/anchor avm
+Fonts that need a licence come from the private dotfiles, already in place.
+EOF

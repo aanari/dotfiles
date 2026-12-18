@@ -8,6 +8,27 @@ FRESH_LOCAL_SOURCE=aanari/dotfiles bash <(curl -sL get.freshshell.com)
 
 My dotfiles are managed by [fresh].
 
+## New Mac
+
+`bin/new-mac` sets up a Mac from nothing, in Terminal:
+
+```sh
+bash <(curl -fsSL https://raw.githubusercontent.com/aanari/dotfiles/main/bin/new-mac) --always-on
+```
+
+It installs the Xcode command line tools and Homebrew, makes an SSH key and
+signs in to GitHub, clones these dotfiles, installs Rust, runs the
+`Brewfile` (formulae, apps, App Store apps, npm and cargo tools), runs
+`fresh` (which also brings in the private files below), installs Claude
+Code, and applies `macos.sh`. `--always-on` adds `macos-always-on.sh` for a
+Mac that stays on: no sleep, restart after a power cut, SSH and Screen
+Sharing. Every step checks first, so run it again after fixing anything it
+stops on; `--dry-run` shows what would run. It ends with the sign-ins only
+you can do.
+
+Keep the `Brewfile` current as you install things; `brew bundle check
+--no-upgrade` lists what it lacks.
+
 ## Claude Code accounts
 
 `claude-as` keeps several Claude accounts signed in at once and switches

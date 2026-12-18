@@ -1,0 +1,42 @@
+#!/bin/bash
+# Settings for a Mac that stays on as a server (the Mac mini): never sleeps,
+# comes back after a power cut, and can be reached over SSH and Screen
+# Sharing. Run after macos.sh; bin/new-mac --always-on does both. Safe to rerun.
+#
+# Undo the power settings with: sudo pmset -a restoredefaults
+
+set -u
+sudo -v || exit 1
+
+say() { printf '\n== %s\n' "$*"; }
+
+say "Power: never sleep, keep the network up, restart after a power cut or freeze"
+sudo pmset -a sleep 0 disksleep 0 displaysleep 15 powernap 1
+sudo pmset -a tcpkeepalive 1 womp 1 autorestart 1
+sudo systemsetup -setrestartfreeze on >/dev/null 2>&1 || true
+pmset -g | grep -E '^ (sleep|disksleep|displaysleep|womp|autorestart|tcpkeepalive|powernap) '
+
+say "Remote Login (SSH)"
+if sudo systemsetup -getremotelogin 2>/dev/null | grep -q ': On'; then
+	echo "already on"
+elif sudo systemsetup -setremotelogin on >/dev/null 2>&1 ||
+	{ sudo launchctl enable system/com.openssh.sshd &&
+		sudo launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist; } 2>/dev/null; then
+	echo "turned on"
+else
+	echo "macOS would not let a script turn it on: switch on Remote Login in the Sharing settings now open"
+	open "x-apple.systempreferences:com.apple.Sharing-Settings.extension"
+fi
+
+say "Screen Sharing"
+if sudo launchctl print system/com.apple.screensharing >/dev/null 2>&1; then
+	echo "already on"
+elif { sudo launchctl enable system/com.apple.screensharing &&
+	sudo launchctl bootstrap system /System/Library/LaunchDaemons/com.apple.screensharing.plist; } 2>/dev/null; then
+	echo "turned on"
+else
+	echo "macOS would not let a script turn it on: switch on Screen Sharing in the Sharing settings now open"
+	open "x-apple.systempreferences:com.apple.Sharing-Settings.extension"
+fi
+
+say "Done. Also sign in to Tailscale (installed from the App Store) to reach this Mac from anywhere."
