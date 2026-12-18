@@ -199,6 +199,11 @@ fresh config/nvim/lua/plugins/init.lua --file=~/.config/nvim/lua/plugins/init.lu
 fresh config/ghostty --file=~/.config/ghostty/
 fresh terminal/wezterm.lua --file=~/.wezterm.lua
 
+# ~/.config/zellij and ~/.config/rex: hand-written configs; the apps keep
+# other state beside them, so link only these files
+fresh config/zellij/config.kdl --file=~/.config/zellij/config.kdl
+fresh config/rex/init.lua --file=~/.config/rex/init.lua
+
 # ~/.config/tapback (it keeps seen.toml there, so link only the config)
 fresh config/tapback/config.toml --file=~/.config/tapback/config.toml
 
