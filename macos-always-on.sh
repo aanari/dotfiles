@@ -28,6 +28,15 @@ else
 	open "x-apple.systempreferences:com.apple.Sharing-Settings.extension"
 fi
 
+say "FileVault"
+if fdesetup status 2>/dev/null | grep -q 'FileVault is On'; then
+	echo "On: after a restart this Mac waits for your password before anything starts, Tailscale"
+	echo "included. From another Mac on the same network (best over Ethernet; macOS 26 or later):"
+	echo "  ssh $(id -un)@$(scutil --get LocalHostName).local    (sign in with your password)"
+else
+	echo "Off: after a restart this Mac starts up on its own."
+fi
+
 say "Screen Sharing"
 if sudo launchctl print system/com.apple.screensharing >/dev/null 2>&1; then
 	echo "already on"

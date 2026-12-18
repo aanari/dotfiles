@@ -135,6 +135,11 @@ setup_github() {
 	fi
 	echo "Sign in to GitHub; say yes to uploading the SSH key:"
 	gh auth status >/dev/null 2>&1 || gh auth login --hostname github.com --git-protocol ssh --web || return 1
+	if ! ssh -o BatchMode=yes -o ConnectTimeout=10 -T git@github.com 2>&1 | grep -q 'successfully authenticated'; then
+		echo "Adding this Mac's SSH key to GitHub (asks GitHub for that permission once):"
+		gh auth refresh --hostname github.com --scopes admin:public_key &&
+			gh ssh-key add "$HOME/.ssh/id_ed25519.pub" --title "$(scutil --get ComputerName)"
+	fi
 	gh config set git_protocol ssh
 	gh alias set co 'pr checkout' --clobber >/dev/null
 	have_github

@@ -35,6 +35,11 @@ Host *-tunnel
 # does just leaves dead sessions wedged, so cap at ~600s to match: past
 # that the session is already gone on the far end.
 Match all
+  # Take a key's passphrase from the macOS keychain (new-mac stores it there),
+  # so jobs with no terminal, like the private-dotfiles sync, can still push.
+  IgnoreUnknown UseKeychain
+  UseKeychain yes
+  AddKeysToAgent yes
   ServerAliveInterval 30
   ServerAliveCountMax 20
   TCPKeepAlive no
