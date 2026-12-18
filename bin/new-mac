@@ -149,6 +149,11 @@ clone_dotfiles() {
 		git clone "git@github.com:$REPO.git" "$DOTFILES"
 	fi
 }
+# On a rerun, take any fixes pushed since the last run.
+update_dotfiles() {
+	[ "$DRY_RUN" = 1 ] || [ ! -d "$DOTFILES/.git" ] && return 0
+	git -C "$DOTFILES" pull --ff-only -q || echo "!! could not update $DOTFILES; going on with what it has"
+}
 
 # 5. Rust
 have_rust() { [ -x "$HOME/.cargo/bin/cargo" ]; }
@@ -192,11 +197,11 @@ run_fresh() {
 # 8. pipx tools, Claude Code, and the moshi-hook service (agent approvals and
 # SSH/Mosh access from the Moshi app on your phone)
 have_extras() {
-	command -v poetry && [ -x "$HOME/.local/bin/claude" ] &&
+	[ -x "$HOME/.local/bin/poetry" ] && [ -x "$HOME/.local/bin/claude" ] &&
 		brew services list | grep -qE '^moshi-hook +started'
 }
 install_extras() {
-	command -v poetry >/dev/null || pipx install poetry || return 1
+	[ -x "$HOME/.local/bin/poetry" ] || pipx install poetry || return 1
 	[ -x "$HOME/.local/bin/claude" ] || curl -fsSL https://claude.ai/install.sh | bash || return 1
 	brew services list | grep -qE '^moshi-hook +started' || brew services start moshi-hook
 }
@@ -234,6 +239,7 @@ step "Xcode command line tools" have_clt install_clt
 step "Homebrew" have_brew install_brew
 step "SSH key and GitHub sign-in" have_github setup_github
 step "Dotfiles in $DOTFILES" have_dotfiles clone_dotfiles
+update_dotfiles
 step "Rust (rustup)" have_rust install_rust
 step "Brewfile (brew bundle)" have_bundle run_bundle
 step "fresh and the private dotfiles" have_fresh run_fresh
