@@ -70,7 +70,6 @@ fresh config/btop/themes --file=~/.config/btop/themes/
 
 fresh config/delta.gitconfig --file=~/.config/delta.gitconfig
 fresh config/flake8 --file=~/.config/flake8
-fresh config/hammerspoon --file=~/.hammerspoon/
 fresh config/ipython --file=~/.ipython/
 fresh config/irssi --file=~/.irssi/
 fresh config/lazygit/config.yml --file=~/.config/lazygit/config.yml
@@ -87,6 +86,9 @@ fresh config/stripe --file=~/.stripe/
 fresh twe4ked/dotfiles config/ranger/rc.conf --file=~/.config/ranger/rc.conf
 
 # ~/Library/LaunchAgents
+# Every Mac: keeps the private dotfiles (Claude memories above all) in step;
+# fresh_after_build loads it.
+fresh config/launchd/io.anari.private-dotfiles.plist --file=~/Library/LaunchAgents/io.anari.private-dotfiles.plist
 # Keeps the aanari-tunnel port forwards up around the clock. Changing the
 # plist needs a reload to take effect:
 #   launchctl bootout gui/$UID/io.anari.autossh.aanari
@@ -237,6 +239,8 @@ fresh_after_build() {
 	# The private dotfiles first: they put in place files the steps below read
 	# (the slk config's workspaces, the claude-as account list).
 	~/bin/private-dotfiles
+	launchctl print "gui/$(id -u)/io.anari.private-dotfiles" >/dev/null 2>&1 ||
+		launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/io.anari.private-dotfiles.plist
 	# Tracked settings into files their apps rewrite themselves; see each script.
 	# claude-as goes first: it folds settings an account folder saved on its
 	# own back into ~/.claude/settings.json, which the tracked file then wins.

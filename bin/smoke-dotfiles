@@ -71,7 +71,7 @@ pass "codex config sync tests"
 python3 -m unittest discover -s tests -p 'test_gmailctl_*.py'
 pass "gmailctl filter check tests"
 
-for script in bin/new-mac macos-always-on.sh; do
+for script in bin/new-mac bin/copy-projects macos-always-on.sh; do
   /bin/bash -n "$script" || fail "$script does not parse under macOS's bash 3.2"
 done
 pass "new-mac scripts parse under bash 3.2"

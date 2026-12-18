@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Every 30 minutes, keep the private dotfiles in step between Macs: pull,
+     link new Claude memories, commit and push (bin/private-dotfiles sync).
+     zsh -l gives it the PATH a login shell has. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.anari.private-dotfiles</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/zsh</string>
+		<string>-lc</string>
+		<string>exec ~/bin/private-dotfiles sync &gt;&gt; ~/Library/Logs/private-dotfiles.log 2&gt;&amp;1</string>
+	</array>
+	<key>StartInterval</key>
+	<integer>1800</integer>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>LowPriorityIO</key>
+	<true/>
+</dict>
+</plist>

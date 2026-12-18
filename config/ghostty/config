@@ -90,3 +90,8 @@ keybind = page_down=scroll_page_down
 keybind = shift+home=scroll_to_top
 keybind = shift+end=scroll_to_bottom
 keybind = shift+insert=paste_from_selection
+
+# Quake-style drop-down terminal on Cmd+Esc from any app (it replaced a
+# Hammerspoon script that did this for WezTerm). A global keybind needs
+# Ghostty allowed in System Settings > Privacy & Security > Accessibility.
+keybind = global:cmd+escape=toggle_quick_terminal

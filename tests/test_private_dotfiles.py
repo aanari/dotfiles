@@ -1,4 +1,5 @@
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -16,7 +17,21 @@ LINKS = """\
 # path in the repo     where it goes
 mail/rules.txt         ~/.config/mail/rules.txt
 chat/config.toml       ~/.config/chat/config.toml   copy
+memory/*               ~/.claude/projects/*/memory  dirs
+prefs/tiler.plist      com.example.Tiler            defaults
 """
+
+# A stand-in for macOS's defaults: each domain is a file under $FAKE_DEFAULTS.
+FAKE_DEFAULTS = """\
+#!/bin/sh
+store="$FAKE_DEFAULTS/$2"
+case "$1" in
+export) [ -f "$store" ] && cat "$store" || { echo "Domain $2 does not exist" >&2; exit 1; } ;;
+import) cp "$3" "$store" ;;
+*) exit 2 ;;
+esac
+"""
+HOST = socket.gethostname().split(".")[0]
 
 
 class PrivateDotfilesTest(unittest.TestCase):
@@ -27,8 +42,14 @@ class PrivateDotfilesTest(unittest.TestCase):
         self.home.mkdir()
         self.remote = root / "remote.git"
         self.checkout = self.home / ".dotfiles-private"
-        self.env = {"HOME": str(self.home), "PATH": "/usr/bin:/bin", **IDENTITY,
-                    "PRIVATE_DOTFILES_REPO": str(self.remote)}
+        fake_bin = root / "bin"
+        fake_bin.mkdir()
+        (fake_bin / "defaults").write_text(FAKE_DEFAULTS)
+        (fake_bin / "defaults").chmod(0o755)
+        self.prefs = root / "prefs-store"
+        self.prefs.mkdir()
+        self.env = {"HOME": str(self.home), "PATH": f"{fake_bin}:/usr/bin:/bin", **IDENTITY,
+                    "PRIVATE_DOTFILES_REPO": str(self.remote), "FAKE_DEFAULTS": str(self.prefs)}
         self.git("init", "-q", "--bare", "-b", "main", str(self.remote))
         seed = root / "seed"
         self.git("clone", "-q", str(self.remote), str(seed))
@@ -37,6 +58,10 @@ class PrivateDotfilesTest(unittest.TestCase):
         (seed / "mail" / "rules.txt").write_text("rule one\n")
         (seed / "chat").mkdir()
         (seed / "chat" / "config.toml").write_text("[workspace]\n")
+        (seed / "memory" / "-code-shared").mkdir(parents=True)
+        (seed / "memory" / "-code-shared" / "MEMORY.md").write_text("- shared fact\n")
+        (seed / "prefs").mkdir()
+        (seed / "prefs" / "tiler.plist").write_text("<plist>from the repo</plist>\n")
         self.git("-C", str(seed), "add", "-A")
         self.git("-C", str(seed), "commit", "-q", "-m", "seed")
         self.git("-C", str(seed), "push", "-q", "origin", "main")
@@ -162,6 +187,66 @@ class PrivateDotfilesTest(unittest.TestCase):
         result = self.run_tool()
         self.assertEqual(result.returncode, 2)
         self.assertIn("not inside your home folder", result.stderr)
+
+    def test_memory_folders_are_adopted_and_linked_both_ways(self):
+        local = self.home / ".claude" / "projects" / "-code-app" / "memory"
+        local.mkdir(parents=True)
+        (local / "MEMORY.md").write_text("- app fact\n")
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        kept = self.checkout / "memory" / "-code-app"
+        self.assertEqual(os.readlink(local), str(kept))
+        self.assertEqual((kept / "MEMORY.md").read_text(), "- app fact\n")
+        # The folder another Mac saved is linked in too.
+        shared = self.home / ".claude" / "projects" / "-code-shared" / "memory"
+        self.assertEqual((shared / "MEMORY.md").read_text(), "- shared fact\n")
+        # Claude writing a new memory lands in the checkout.
+        (local / "new.md").write_text("new\n")
+        self.assertTrue((kept / "new.md").is_file())
+        self.assertEqual(self.run_tool().stdout, "")
+
+    def test_memory_that_differs_on_two_macs_keeps_both(self):
+        local = self.home / ".claude" / "projects" / "-code-shared" / "memory"
+        local.mkdir(parents=True)
+        (local / "MEMORY.md").write_text("- this Mac's version\n")
+        (local / "only-here.md").write_text("here\n")
+        self.run_tool()
+        kept = self.checkout / "memory" / "-code-shared"
+        self.assertEqual((kept / "MEMORY.md").read_text(), "- shared fact\n")
+        self.assertEqual((kept / f"MEMORY.from-{HOST}.md").read_text(), "- this Mac's version\n")
+        self.assertEqual((kept / "only-here.md").read_text(), "here\n")
+        self.assertTrue(local.is_symlink())
+
+    def test_app_settings_load_on_a_new_mac_and_export_on_save(self):
+        self.run_tool()
+        self.assertEqual((self.prefs / "com.example.Tiler").read_text(), "<plist>from the repo</plist>\n")
+        (self.prefs / "com.example.Tiler").write_text("<plist>changed in the app</plist>\n")
+        self.run_tool("sync")  # the background job leaves settings alone
+        self.assertEqual((self.checkout / "prefs" / "tiler.plist").read_text(), "<plist>from the repo</plist>\n")
+        result = self.run_tool("save", "Settings")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.checkout / "prefs" / "tiler.plist").read_text(), "<plist>changed in the app</plist>\n")
+        self.assertEqual(self.remote_log()[0], "Settings")
+
+    def test_sync_pushes_memories_but_not_files_apps_keep_rewriting(self):
+        self.run_tool()
+        (self.home / ".claude" / "projects" / "-code-shared" / "memory" / "MEMORY.md").write_text("- updated\n")
+        (self.home / ".config" / "chat" / "config.toml").write_text("[workspace]\nversion_ts = 9\n")
+        result = self.run_tool("sync")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("synced and pushed", result.stdout)
+        self.assertEqual(self.remote_log()[0], f"Sync from {HOST}")
+        self.assertEqual((self.checkout / "chat" / "config.toml").read_text(), "[workspace]\n")
+        self.assertEqual(self.run_tool("sync").stdout, "")  # nothing new
+
+    def test_a_failed_pull_still_puts_everything_in_place(self):
+        self.run_tool()
+        (self.home / ".config" / "mail" / "rules.txt").unlink()
+        self.git("-C", str(self.checkout), "remote", "set-url", "origin", str(self.home / "gone.git"))
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("could not pull", result.stdout)
+        self.assertTrue((self.home / ".config" / "mail" / "rules.txt").is_symlink())
 
 
 if __name__ == "__main__":

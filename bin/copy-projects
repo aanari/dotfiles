@@ -1,0 +1,64 @@
+#!/bin/bash
+# Copy ~/Projects from one Mac to another over SSH, keeping what git alone
+# would lose: uncommitted work, .env files, worktrees (their .git files hold
+# absolute paths, so use the same username on both Macs). Leaves out what
+# rebuilds itself: dependency folders, build output and caches.
+#
+#   copy-projects OTHER-MAC        on the new Mac: pull ~/Projects from OTHER-MAC
+#   copy-projects --to OTHER-MAC   on this Mac: push ~/Projects to OTHER-MAC
+#   copy-projects ... --dry-run    list what would be copied
+#
+# OTHER-MAC is an SSH host (an alias, host, or user@host) with Remote Login on,
+# or a local folder. Safe to rerun: it copies only what changed, and it never
+# deletes anything at the destination.
+
+set -u
+
+direction=pull other="" dry=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--to) direction=push ;;
+	--dry-run | -n) dry="--dry-run" ;;
+	-h | --help)
+		sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+		exit 0
+		;;
+	-*)
+		echo "copy-projects: unknown option $1" >&2
+		exit 2
+		;;
+	*) other="$1" ;;
+	esac
+	shift
+done
+[ -n "$other" ] || { echo "usage: copy-projects [--to] OTHER-MAC [--dry-run]" >&2; exit 2; }
+
+# A local folder is used as it is; an SSH host means its ~/Projects.
+if [ -d "$other" ]; then
+	remote="${other%/}/"
+else
+	remote="$other:Projects/"
+fi
+here="$HOME/Projects/"
+if [ "$direction" = pull ]; then
+	from="$remote" to="$here"
+	mkdir -p "$here"
+else
+	from="$here" to="$remote"
+fi
+
+excludes=(
+	node_modules .pnpm-store bower_components
+	.next .nuxt .turbo .expo .parcel-cache .svelte-kit
+	.gradle .cxx DerivedData .build Pods/build
+	target
+	__pycache__ .venv venv .pytest_cache .mypy_cache .ruff_cache .tox
+	.DS_Store
+)
+args=()
+for pattern in "${excludes[@]}"; do args+=("--exclude=$pattern"); done
+
+echo "Copying $from -> $to (leaving out ${excludes[*]})"
+# -a keeps permissions and times and copies symlinks as symlinks; --partial
+# lets an interrupted run pick up where it stopped.
+rsync -a --partial --stats $dry "${args[@]}" "$from" "$to"

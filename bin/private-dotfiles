@@ -2,49 +2,65 @@
 """Keep the private parts of this setup in a private GitHub repo.
 
 The public dotfiles leave out what names people and accounts: mail rules,
-email logins, Slack workspaces, Claude accounts. Those live in a private repo
-checked out at ~/.dotfiles-private, readable only by you. A file there named
-`links` says where each one goes:
+email logins, Slack workspaces, Claude accounts and memories, app settings.
+Those live in a private repo checked out at ~/.dotfiles-private, readable only
+by you. A file there named `links` says where each one goes, one per line:
 
-    gmailctl/config.jsonnet   ~/.config/gmailctl/config.jsonnet
-    slk/config.toml           ~/.config/slk/config.toml          copy
+    gmailctl/config.jsonnet  ~/.config/gmailctl/config.jsonnet
+    slk/config.toml          ~/.config/slk/config.toml            copy
+    claude-memory/*          ~/.claude/projects/*/memory           dirs
+    prefs/x.plist            com.example.App                       defaults
 
-A file is linked into place, so it is edited where it is used and the change
-lands in the checkout. An app that saves by renaming a new file over the old
-one turns the link back into a plain file; the next run takes that file into
-the checkout (git keeps what it replaced) and links again. A file such an app
-rewrites on every launch is marked `copy` instead: it is copied into place
-when missing, and copied back into the checkout otherwise.
+(no kind)  The file is linked into place, so it is edited where it is used
+           and the change lands in the checkout. An app that saves by renaming
+           a new file over the old one turns the link back into a plain file;
+           the next run takes that file into the checkout (git keeps what it
+           replaced) and links again.
+copy       For a file its app rewrites on every launch: copied into place when
+           missing, and otherwise copied back into the checkout.
+dirs       One `*` in each path names a folder: every matching folder is moved
+           into the checkout (files the checkout already has with other content
+           are kept beside it, as NAME.from-HOST) and linked back, and every
+           folder in the checkout is linked into place, so new ones on either
+           side are picked up.
+defaults   An app's settings (the domain `defaults` reads): loaded from the
+           checkout when this Mac has none, and otherwise exported into it.
 
 A destination whose folder is itself a link (such as one fresh made) is left
 alone and reported, so nothing is written through it; a dead folder link is
 replaced by a real folder.
 
-`private-dotfiles`, which fresh runs, clones the repo when it is missing (and
-pulls it otherwise), then puts every file in place. When GitHub cannot be
-reached, as on a new Mac before its SSH key is added, it says so and changes
-nothing; run it again once GitHub works.
-
 Usage:
-  private-dotfiles              clone or pull, then put every file in place
+  private-dotfiles              clone or pull, then put everything in place
+                                (fresh runs this)
   private-dotfiles save [MSG]   take in local changes, commit and push them
+  private-dotfiles sync         pull, put in place, commit and push, for the
+                                background job; it leaves copy and defaults
+                                entries alone (their apps rewrite them all the
+                                time) except to fill in what is missing
   private-dotfiles status       what has changed since the last save
 
+When GitHub cannot be reached, as on a new Mac before its SSH key is added,
+it says so and changes nothing; run it again once GitHub works.
 PRIVATE_DOTFILES (the checkout) and PRIVATE_DOTFILES_REPO (where to clone it
 from) override the defaults.
 """
 
 import filecmp
+import glob
 import os
 import shutil
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HOME = Path.home()
 CHECKOUT = Path(os.environ.get("PRIVATE_DOTFILES") or HOME / ".dotfiles-private")
 REMOTE = os.environ.get("PRIVATE_DOTFILES_REPO") or "git@github.com:aanari/dotfiles-private.git"
+KINDS = ("link", "copy", "dirs", "defaults")
+HOST = socket.gethostname().split(".")[0]
 
 
 class Error(Exception):
@@ -83,8 +99,18 @@ def fetch():
     os.chmod(CHECKOUT, 0o700)
     pulled = git("-C", str(CHECKOUT), "pull", "-q", "--rebase", "--autostash")
     if pulled.returncode:
+        # Never leave a half-done rebase behind for the next run to trip on.
+        if (CHECKOUT / ".git" / "rebase-merge").exists() or (CHECKOUT / ".git" / "rebase-apply").exists():
+            git("-C", str(CHECKOUT), "rebase", "--abort")
         print(f"private-dotfiles: could not pull ({first_line(pulled)[0]}); using what is checked out")
+        return None
     return True
+
+
+def in_home(path, number, raw):
+    if not str(path).startswith(str(HOME) + "/") or ".." in path.parts:
+        raise Error(f"links line {number}: {raw} is not inside your home folder")
+    return path
 
 
 def entries():
@@ -95,13 +121,17 @@ def entries():
         fields = raw.split("#", 1)[0].split()
         if not fields:
             continue
-        if len(fields) not in (2, 3) or fields[2:] not in ([], ["copy"]):
-            raise Error(f"links line {number}: expected PATH DESTINATION [copy]")
+        if len(fields) not in (2, 3) or (len(fields) == 3 and fields[2] not in KINDS):
+            raise Error(f"links line {number}: expected PATH DESTINATION [{'|'.join(KINDS[1:])}]")
+        kind = fields[2] if len(fields) == 3 else "link"
         source = CHECKOUT / fields[0]
-        dest = Path(os.path.expanduser(fields[1]))
-        if not str(dest).startswith(str(HOME) + "/") or ".." in dest.parts:
-            raise Error(f"links line {number}: {fields[1]} is not inside your home folder")
-        yield source, dest, len(fields) == 3
+        if kind == "defaults":
+            yield kind, source, fields[1]
+            continue
+        dest = in_home(Path(os.path.expanduser(fields[1])), number, fields[1])
+        if kind == "dirs" and (fields[0].count("*") != 1 or str(dest).count("*") != 1):
+            raise Error(f"links line {number}: a dirs entry needs one * in each path")
+        yield kind, source, dest
 
 
 def make_parent(dest):
@@ -127,12 +157,12 @@ def take(dest, source):
     return f"took {tilde(dest)} into the checkout"
 
 
-def place(source, dest, copy):
+def place_file(source, dest, copy, take_back):
     make_parent(dest)
     done = []
     if copy:
         if dest.is_file() and not dest.is_symlink():
-            if not same(source, dest):
+            if take_back and not same(source, dest):
                 done.append(take(dest, source))
         elif source.is_file():
             if dest.is_symlink():
@@ -157,49 +187,162 @@ def place(source, dest, copy):
     return done + [f"linked {tilde(dest)}"]
 
 
-def put_in_place():
+def matches(pattern):
+    """(name, path) for each existing path the one-* pattern matches."""
+    prefix, suffix = str(pattern).split("*")
+    for found in sorted(glob.glob(str(pattern))):
+        name = found[len(prefix):len(found) - len(suffix)] if suffix else found[len(prefix):]
+        if name and "/" not in name:
+            yield name, Path(found)
+
+
+def move_into(folder, kept):
+    """Move a folder's files into kept, keeping both copies where they differ."""
+    done = 0
+    for path in sorted(folder.rglob("*")):
+        if path.is_dir() and not path.is_symlink():
+            continue
+        target = kept / path.relative_to(folder)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if os.path.lexists(target) and same(path, target):
+            path.unlink()
+            continue
+        if os.path.lexists(target):
+            target = target.with_name(f"{target.stem}.from-{HOST}{target.suffix}")
+        shutil.move(str(path), str(target))
+        done += 1
+    shutil.rmtree(folder)
+    return done
+
+
+def place_dirs(source_pattern, dest_pattern):
+    done = []
+    for name, dest in matches(dest_pattern):
+        kept = Path(str(source_pattern).replace("*", name))
+        if dest.is_symlink():
+            if os.readlink(dest) == str(kept):
+                continue
+            dest.unlink()
+        elif dest.is_dir():
+            kept.mkdir(parents=True, exist_ok=True)
+            moved = move_into(dest, kept)
+            done.append(f"took {moved} file(s) of {tilde(dest)} into the checkout")
+        else:
+            continue
+        dest.symlink_to(kept)
+        done.append(f"linked {tilde(dest)}")
+    for name, kept in matches(source_pattern):
+        dest = Path(str(dest_pattern).replace("*", name))
+        if kept.is_dir() and not os.path.lexists(dest):
+            make_parent(dest)
+            dest.symlink_to(kept)
+            done.append(f"linked {tilde(dest)}")
+    return done
+
+
+def place_defaults(source, domain, take_back):
+    current = subprocess.run(["defaults", "export", domain, "-"], capture_output=True)
+    if current.returncode or not current.stdout.strip():
+        if source.is_file():
+            subprocess.run(["defaults", "import", domain, str(source)], check=True)
+            return [f"loaded {domain} settings"]
+        return []
+    if take_back and (not source.is_file() or source.read_bytes() != current.stdout):
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(current.stdout)
+        return [f"took {domain} settings into the checkout"]
+    return []
+
+
+def put_in_place(take_back=True):
     problems = 0
-    for source, dest, copy in entries():
+    for kind, source, dest in entries():
         try:
-            for line in place(source, dest, copy):
+            if kind == "dirs":
+                lines = place_dirs(source, dest)
+            elif kind == "defaults":
+                lines = place_defaults(source, dest, take_back)
+            else:
+                lines = place_file(source, dest, kind == "copy", take_back)
+            for line in lines:
                 print(f"private-dotfiles: {line}")
-        except (Error, OSError) as problem:
+        except (Error, OSError, subprocess.CalledProcessError) as problem:
             print(f"private-dotfiles: {problem}", file=sys.stderr)
             problems += 1
     return 1 if problems else 0
 
 
-def cmd_sync():
-    if not fetch():
-        return 0
-    return put_in_place()
-
-
-def cmd_save(message):
-    if not (CHECKOUT / ".git").is_dir():
-        raise Error(f"no checkout at {tilde(CHECKOUT)}; run private-dotfiles first")
-    status = put_in_place()
+def commit_and_push(message):
+    """Commit what changed and push anything unpushed. True if there was something."""
     git("-C", str(CHECKOUT), "add", "-A")
     if git("-C", str(CHECKOUT), "diff", "--cached", "--quiet").returncode:
-        message = message or f"Save from {socket.gethostname().split('.')[0]}"
         committed = git("-C", str(CHECKOUT), "commit", "-q", "-m", message)
         if committed.returncode:
             raise Error(f"commit failed: {first_line(committed)[0]}")
     ahead = git("-C", str(CHECKOUT), "rev-list", "--count", "@{upstream}..HEAD")
     if ahead.returncode == 0 and ahead.stdout.strip() == "0":
-        print("private-dotfiles: nothing to save")
-        return status
+        return False
     # Also pushes a commit an earlier save made but could not push.
     pushed = git("-C", str(CHECKOUT), "push", "-q")
     if pushed.returncode:
-        raise Error(f"saved locally but could not push ({first_line(pushed)[0]}); run private-dotfiles save again")
-    print("private-dotfiles: saved and pushed")
+        raise Error(f"saved locally but could not push ({first_line(pushed)[0]}); "
+                    "run private-dotfiles save again")
+    return True
+
+
+def need_checkout():
+    if not (CHECKOUT / ".git").is_dir():
+        raise Error(f"no checkout at {tilde(CHECKOUT)}; run private-dotfiles first")
+
+
+def cmd_place():
+    if fetch() is False:
+        return 0
+    return put_in_place()
+
+
+def cmd_save(message):
+    need_checkout()
+    status = put_in_place()
+    pushed = commit_and_push(message or f"Save from {HOST}")
+    print("private-dotfiles: saved and pushed" if pushed else "private-dotfiles: nothing to save")
     return status
 
 
+def notify(text):
+    """A notification for the background job, which nobody watches."""
+    if not sys.stdout.isatty():
+        text = text[:200].replace("\\", "").replace('"', "'")
+        script = f'display notification "{text}" with title "private-dotfiles"'
+        subprocess.run(["osascript", "-e", script], capture_output=True)
+
+
+def cmd_sync():
+    need_checkout()
+    lock = CHECKOUT / ".git" / "private-dotfiles.lock"
+    try:
+        if lock.is_dir() and time.time() - lock.stat().st_mtime > 3600:
+            lock.rmdir()  # left by a run that died
+        lock.mkdir()
+    except FileExistsError:
+        return 0  # another run is going
+    try:
+        pulled = fetch()
+        status = put_in_place(take_back=False)
+        if pulled is None:
+            raise Error("could not pull; local changes are kept until it can")
+        if commit_and_push(f"Sync from {HOST}"):
+            print("private-dotfiles: synced and pushed")
+        return status
+    except Error as problem:
+        notify(str(problem))
+        raise
+    finally:
+        lock.rmdir()
+
+
 def cmd_status():
-    if not (CHECKOUT / ".git").is_dir():
-        raise Error(f"no checkout at {tilde(CHECKOUT)}; run private-dotfiles first")
+    need_checkout()
     put_in_place()
     changes = git("-C", str(CHECKOUT), "status", "--short").stdout.rstrip()
     print(changes or "private-dotfiles: everything is saved")
@@ -210,15 +353,17 @@ def main(argv):
     args = argv[1:]
     try:
         if not args:
-            return cmd_sync()
+            return cmd_place()
         if args[0] == "save":
             return cmd_save(" ".join(args[1:]))
+        if args == ["sync"]:
+            return cmd_sync()
         if args == ["status"]:
             return cmd_status()
         if args[0] in ("help", "-h", "--help"):
             print(__doc__.strip())
             return 0
-        raise Error("usage: private-dotfiles [save [MESSAGE] | status]")
+        raise Error("usage: private-dotfiles [save [MESSAGE] | sync | status]")
     except Error as problem:
         print(f"private-dotfiles: {problem}", file=sys.stderr)
         return 2

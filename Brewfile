@@ -44,6 +44,7 @@ brew "eza"          # Better ls
 brew "zsh"
 brew "tmux"
 brew "direnv"
+brew "mosh"         # for the Moshi app's Mosh connections (moshi-hook host setup)
 brew "asciinema"
 brew "anomalyco/tap/opencode"
 
@@ -93,8 +94,7 @@ brew "visidata"
 brew "thecasualcoder/stable/csvdiff"
 
 # Databases
-brew "postgresql@15", link: true # the linked psql
-brew "postgresql@17"
+brew "postgresql@17", link: true # psql, and a local server if needed
 brew "sqlite"
 brew "supabase"
 
@@ -169,7 +169,6 @@ cask "nomachine"
 cask "teamviewer"
 
 # Apps: Mac utilities
-cask "hammerspoon"
 cask "bartender"
 cask "aldente"
 cask "amethyst"
