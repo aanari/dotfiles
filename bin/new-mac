@@ -22,7 +22,7 @@
 #   6. The Brewfile, App Store apps aside: trust the third-party packages it
 #      names, then brew bundle
 #   7. fresh, which links the dotfiles and pulls the private dotfiles
-#   8. pipx tools, Claude Code, and the moshi-hook service
+#   8. pipx tools, Claude Code, herdr, and the moshi-hook service
 #   9. macOS settings: macos.sh, and macos-always-on.sh with --always-on
 #  10. App Store apps, once you are signed in to the App Store
 # Last, it lists what only you can do: sign-ins and a few manual installs.
@@ -199,15 +199,24 @@ run_fresh() {
 	[ -d "$HOME/.dotfiles-private/.git" ]
 }
 
-# 8. pipx tools, Claude Code, and the moshi-hook service (agent approvals and
-# SSH/Mosh access from the Moshi app on your phone)
+# 8. pipx tools, Claude Code, herdr with its Claude and Codex hooks, and the
+# moshi-hook service (agent approvals and SSH/Mosh access from the Moshi app)
+herdr_hooked() {
+	[ "$("$HOME/.local/bin/herdr" integration status 2>/dev/null | grep -cE '^(claude|codex): current')" = 2 ]
+}
 have_extras() {
-	[ -x "$HOME/.local/bin/poetry" ] && [ -x "$HOME/.local/bin/claude" ] &&
+	[ -x "$HOME/.local/bin/poetry" ] && [ -x "$HOME/.local/bin/claude" ] && herdr_hooked &&
 		brew services list | grep -qE '^moshi-hook +started'
 }
 install_extras() {
 	[ -x "$HOME/.local/bin/poetry" ] || pipx install poetry || return 1
 	[ -x "$HOME/.local/bin/claude" ] || curl -fsSL https://claude.ai/install.sh | bash || return 1
+	# herdr's installer checks the download's SHA-256 against its manifest.
+	[ -x "$HOME/.local/bin/herdr" ] || curl -fsSL https://herdr.dev/install.sh | sh || return 1
+	herdr_hooked || {
+		"$HOME/.local/bin/herdr" integration install claude &&
+			"$HOME/.local/bin/herdr" integration install codex
+	} || return 1
 	brew services list | grep -qE '^moshi-hook +started' || brew services start moshi-hook
 }
 
@@ -248,7 +257,7 @@ update_dotfiles
 step "Rust (rustup)" have_rust install_rust
 step "Brewfile (brew bundle)" have_bundle run_bundle
 step "fresh and the private dotfiles" have_fresh run_fresh
-step "pipx tools, Claude Code, moshi-hook" have_extras install_extras
+step "pipx tools, Claude Code, herdr, moshi-hook" have_extras install_extras
 step "macOS settings (macos.sh)" have_macos apply_macos
 step "Always-on settings (macos-always-on.sh)" have_always_on apply_always_on
 step "App Store apps" have_mas install_mas
@@ -276,12 +285,16 @@ Sign in (each once):
   - Gmail filters: gmailctl --config ~/.config/gmailctl init (credentials come
     from the private dotfiles; this only signs in)
   - Slack app, then: slk --add-workspace
+  - Messages, with your Apple Account (tapback, imsg and Alpha's iMessage channel)
   - Moshi: moshi-hook host setup, then pair from the Moshi app
 Grant (System Settings > Privacy & Security):
   - Full Disk Access to Ghostty, for tapback and imsg
   - Accessibility to Ghostty, for its drop-down terminal on Cmd+Esc
 Bring over from your other Mac:
   - Projects: copy-projects OTHER-MAC (needs Remote Login on that Mac)
+  - Shell history: scp OTHER-MAC:.zsh_history ~/
+  - Alpha's iMessage plugin, once its project is here:
+      cd ~/Projects/Alpha && claude plugin install imessage@claude-plugins-official --scope local
   - Claude memories and app settings come with the private dotfiles
 Install by hand (no Homebrew or App Store install):
   - Antigravity CLI: https://antigravity.google/docs/install, then agy login
