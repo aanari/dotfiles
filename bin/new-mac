@@ -290,11 +290,12 @@ Sign in (each once):
 Grant (System Settings > Privacy & Security):
   - Full Disk Access to Ghostty, for tapback and imsg
   - Accessibility to Ghostty, for its drop-down terminal on Cmd+Esc
+Projects: clone the ones you need into ~/Projects under the same folder names
+  (Claude's memories for a project are found by its path). Then:
+  - Alpha's iMessage plugin: cd ~/Projects/Alpha &&
+      claude plugin install imessage@claude-plugins-official --scope local
 Bring over from your other Mac:
-  - Projects: copy-projects OTHER-MAC (needs Remote Login on that Mac)
-  - Shell history: scp OTHER-MAC:.zsh_history ~/
-  - Alpha's iMessage plugin, once its project is here:
-      cd ~/Projects/Alpha && claude plugin install imessage@claude-plugins-official --scope local
+  - Shell history: scp OTHER-MAC:.zsh_history ~/ (needs Remote Login on that Mac)
   - Claude memories and app settings come with the private dotfiles
 Install by hand (no Homebrew or App Store install):
   - Antigravity CLI: https://antigravity.google/docs/install, then agy login
