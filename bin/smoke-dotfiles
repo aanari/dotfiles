@@ -75,7 +75,17 @@ python3 -m unittest discover -s tests -p 'test_slk_*.py'
 pass "slk config sync tests"
 
 python3 -m unittest discover -s tests -p 'test_claude_*.py'
-pass "claude settings sync tests"
+pass "claude tools tests"
+
+# Chrome starts claude-as-chrome with macOS's own python3, not Homebrew's.
+/usr/bin/python3 -m unittest tests.test_claude_as_chrome 2>/dev/null ||
+  fail "claude-as-chrome does not work under /usr/bin/python3 (Chrome runs it with that)"
+pass "claude-as-chrome under macOS's python3"
+
+if command -v node >/dev/null; then
+  node --test tests/test_claude_as_chrome.mjs >/dev/null || fail "claude-as Chrome extension tests"
+  pass "claude-as Chrome extension tests"
+fi
 
 python3 -m unittest discover -s tests -p 'test_codex_config_*.py'
 pass "codex config sync tests"
