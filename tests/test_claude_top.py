@@ -220,16 +220,43 @@ class ClaudeTopTest(unittest.TestCase):
         self.assertIn("Fable 100%", lines["work"])
         self.assertIn("work@example.com", lines["work"])
 
-    def test_narrow_tables_drop_email_then_plan_first(self):
+    def table(self, width):
         board = self.top.Board()
         board.take(self.work, {"plan": "Max 20x", "usage": self.top.windows(answer()), "fetched": NOW})
-        _, rows = self.top.account_rows(board, NOW, "as listed", 600)
-        wide = self.top.look.ANSI.sub("", self.top.table(rows, 300)[0])
-        self.assertIn("EMAIL", wide)
-        narrow = self.top.look.ANSI.sub("", self.top.table(rows, 100)[0])
-        self.assertNotIn("EMAIL", narrow)
-        self.assertIn("THIS WEEK", narrow)
-        self.assertIn("WEEK RESETS", narrow)
+        _, rows_for = self.top.account_rows(board, NOW, "as listed", 600)
+        return [self.top.look.ANSI.sub("", line) for line in self.top.table(rows_for, width)]
+
+    def test_the_week_comes_first_and_stays_however_narrow(self):
+        wide = self.table(300)
+        header = wide[0]
+        self.assertLess(header.index("THIS WEEK"), header.index("WEEK RESETS"))
+        self.assertLess(header.index("WEEK RESETS"), header.index("5 HOURS"))
+        self.assertIn("EMAIL", header)
+        work = next(line for line in wide if "work" in line)
+        self.assertRegex(work, r"in (1d23h|2d0h)")  # the week resets in two days
+        self.assertIn("in 59m", work)     # and the 5-hour window in an hour
+        narrow = self.table(60)
+        self.assertNotIn("EMAIL", narrow[0])
+        self.assertNotIn("5 HOURS", narrow[0])
+        self.assertIn("THIS WEEK", narrow[0])
+        self.assertIn("WEEK RESETS", narrow[0])
+        self.assertTrue(all(len(line) <= 60 for line in narrow if "not signed in" not in line))
+
+    def test_a_note_runs_across_instead_of_widening_a_column(self):
+        # ~/.claude has no sign-in: its note must not push the table narrower.
+        board = self.top.Board()
+        board.take(self.home / ".claude", {"problem": "not signed in"})
+        board.take(self.work, {"plan": "Max 20x", "usage": self.top.windows(answer()), "fetched": NOW})
+        _, rows_for = self.top.account_rows(board, NOW, "as listed", 600)
+        lines = [self.top.look.ANSI.sub("", line) for line in self.top.table(rows_for, 150)]
+        self.assertIn("5 HOURS", lines[0])
+        self.assertIn("not signed in: claude-as login me", "\n".join(lines))
+
+    def test_an_unused_five_hour_window_says_so(self):
+        cell = self.top.look.ANSI.sub("", self.top.five_hour_cell(None, 4, NOW, False))
+        self.assertEqual(cell, "unused")
+        spent = {"percent": 9.0, "resets_at": NOW + 3600}
+        self.assertTrue(self.top.look.ANSI.sub("", self.top.five_hour_cell(spent, 4, NOW, False)).endswith("9% in 1h00m"))
 
     def test_orders(self):
         board = self.top.Board()

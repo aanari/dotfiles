@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """claude-top: the usage limits of every claude-as account, like htop.
 
-One row per account (the ones `claude-as` lists): its plan, the rolling
-5-hour limit, the weekly limit, any weekly limit of one model (such as
-Fable), and when each resets, in local time. Bars use the status line's
+One row per account (the ones `claude-as` lists): the weekly limit and when
+it resets (local time), any weekly limit of one model (such as Fable), then
+the rolling 5-hour limit and when it resets, when it was last checked, the
+plan and the email. A narrow terminal loses the later columns and then the
+bars; the week's use and reset always stay. Bars use the status line's
 colours: green while use keeps pace with the time gone in the window, yellow
 when at that rate it would run out about as the window ends, red when sooner
 or past 90%. The tick in a bar marks where an even pace would be by now.
@@ -81,7 +83,6 @@ BACKOFF = 30 * 60        # after "too many requests", at least this long
 KEPT = ("plan", "usage", "fetched", "tried", "retry_at", "problem")
 # Plain output (not a terminal) shows numbers without bars.
 PLAIN = False
-KEEP = {"name": 0, "week": 1, "resets": 2, "5h": 3, "models": 4, "plan": 5, "email": 6}
 
 
 class Expired(Exception):
@@ -337,21 +338,37 @@ def severity(window, span, now):
 
 
 def limit_cell(window, span, cells, now, stale):
-    if not window or (window.get("resets_at") or 0) <= now:
+    """Use of one window: a bar (cells wide; none when 0) and the percentage."""
+    if window and (window.get("resets_at") or 0) <= now:
         # A window that has reset since the last answer starts again at nothing.
-        window = {"percent": 0.0, "resets_at": None} if window else None
+        window = {"percent": 0.0, "resets_at": None}
     if not window:
         return paint("-", FAINT)
     if window.get("resets_at") is None:
-        return paint("  0%", FAINT) if PLAIN else bar(0, cells, FAINT) + " " + paint("  0%", FAINT)
-    color, elapsed = severity(window, span, now)
-    color = FAINT if stale else color
+        color, elapsed = FAINT, None
+    else:
+        color, elapsed = severity(window, span, now)
+        color = FAINT if stale else color
     text = paint(f"{window['percent']:3.0f}%", color)
-    if not PLAIN:
+    if cells and not PLAIN:
         text = bar(window["percent"], cells, color, tick=elapsed) + " " + text
-    if span == WINDOWS["five_hour"]:
-        text += " " + paint(until(window["resets_at"] - now).rjust(5), FAINT)
     return text
+
+
+def five_hour_cell(window, cells, now, stale):
+    """The 5-hour window's use, and when it resets ("unused" until it starts)."""
+    if not window or (window.get("resets_at") or 0) <= now:
+        return paint("unused", FAINT)
+    return (limit_cell(window, WINDOWS["five_hour"], cells, now, stale) + " "
+            + paint(f"in {until(window['resets_at'] - now)}", DIM))
+
+
+def resets_cell(week, now):
+    """When the week resets, local time and how long until then."""
+    if week and (week.get("resets_at") or 0) > now:
+        return (paint(local_time(week["resets_at"], now), TEXT) + " "
+                + paint(f"in {until(week['resets_at'] - now)}", FAINT))
+    return paint("starts when used", FAINT)
 
 
 def models_cell(usage, now, stale):
@@ -372,7 +389,8 @@ def models_cell(usage, now, stale):
     return paint(" · ", FAINT).join(parts)
 
 
-def row_cells(folder, names, email, row, now, stale_after, current, busy):
+def row_cells(folder, names, email, row, now, stale_after, current, busy, bars=(16, 5)):
+    """One account's cells; bars are the week's and the 5-hour window's bar widths."""
     name = names[0] if names else accounts_tool.tilde(folder)
     usage = row.get("usage")
     stale = bool(row.get("problem")) or not row.get("fetched") or now - row["fetched"] > stale_after
@@ -381,54 +399,76 @@ def row_cells(folder, names, email, row, now, stale_after, current, busy):
         "name": paint(name, PURPLE if current else TEXT, bold=True),
         "email": paint(email or "-", DIM),
         "plan": paint(row.get("plan") or "", DIM),
+        "checked": paint(f"{until(now - row['fetched'])} ago", FAINT) if row.get("fetched") else "",
     }
     if usage:
         week = usage.get("seven_day")
-        cells["5h"] = limit_cell(usage.get("five_hour"), WINDOWS["five_hour"], 5, now, stale)
-        cells["week"] = limit_cell(week, WINDOWS["seven_day"], 16, now, stale)
-        if week and (week.get("resets_at") or 0) > now:
-            cells["resets"] = (paint(local_time(week["resets_at"], now), TEXT) + " "
-                               + paint(f"in {until(week['resets_at'] - now)}", FAINT))
-        else:
-            cells["resets"] = paint("-", FAINT)
+        cells["5h"] = five_hour_cell(usage.get("five_hour"), bars[1], now, stale)
+        cells["week"] = limit_cell(week, WINDOWS["seven_day"], bars[0], now, stale)
+        cells["resets"] = resets_cell(week, now)
         cells["models"] = models_cell(usage, now, stale)
-    else:
-        for key in ("5h", "week", "resets", "models"):
-            cells[key] = ""
     note = row.get("problem")
     if busy:
         note = "checking…" if not usage else note
+        cells["checked"] = paint("checking…", BLUE)
     if note:
         fix = ""
         if note in ("not signed in", "sign-in expired") and names:
             fix = f": claude-as login {names[0]}"
         text = paint(note + fix, RED if note in ("not signed in", "sign-in expired") else FAINT)
-        cells["models"] = (cells["models"] + "  " + text) if cells.get("models") else text
+        # With numbers, the note goes after them. Without, it runs on after
+        # the name, across the columns, so it widens none of them.
+        if usage:
+            cells["checked"] = text
+        else:
+            cells["across"] = text
     return cells
 
 
 HEADERS = {"mark": "", "name": "ACCOUNT", "email": "EMAIL", "plan": "PLAN", "5h": "5 HOURS",
-           "week": "THIS WEEK", "resets": "WEEK RESETS", "models": "PER-MODEL WEEK · NOTES"}
-ORDER = ["mark", "name", "email", "plan", "5h", "week", "resets", "models"]
+           "week": "THIS WEEK", "resets": "WEEK RESETS", "models": "PER-MODEL WEEK",
+           "checked": "CHECKED"}
+# The week first: it is the limit that matters; the 5-hour one comes after.
+ORDER = ["mark", "name", "week", "resets", "models", "5h", "checked", "plan", "email"]
+# Ways to fit a narrower terminal, tried in turn: (week bar, 5-hour bar,
+# columns left out). The week's use and when it resets always stay.
+LAYOUTS = [
+    ((16, 4), ()),
+    ((16, 4), ("email",)),
+    ((16, 4), ("email", "plan")),
+    ((16, 4), ("email", "plan", "checked")),
+    ((16, 4), ("email", "plan", "checked", "5h")),
+    ((8, 0), ("email", "plan", "checked", "5h")),
+    ((0, 0), ("email", "plan", "checked", "5h")),
+    ((0, 0), ("email", "plan", "checked", "5h", "models")),
+]
 
 
-def table(rows, width):
-    """Lines for the rows ({column: text}), dropping columns until they fit."""
-    columns = list(ORDER)
-    while True:
-        widths = {c: max([look.width_of(HEADERS[c])] + [look.width_of(r.get(c, "")) for r in rows])
-                  for c in columns}
-        total = sum(widths.values()) + 2 * (len(columns) - 1)
-        if total <= width or len(columns) <= 3:
-            break
-        columns.remove(max((c for c in columns if c in KEEP), key=KEEP.get))
+def lay_out(rows, columns):
+    """The header and one line per row; whether every line but the notes fits is the caller's."""
+    widths = {c: max([look.width_of(HEADERS[c])] + [look.width_of(r.get(c, "")) for r in rows])
+              for c in columns}
     lines = ["  ".join(paint(HEADERS[c].ljust(widths[c]), DIM, bold=True) for c in columns).rstrip()]
     for r in rows:
-        cells = []
-        for c in columns:
-            text = r.get(c, "")
-            cells.append(text + " " * (widths[c] - look.width_of(text)))
-        lines.append("  ".join(cells).rstrip())
+        if "across" in r:
+            lead = [c for c in columns if c in ("mark", "name")]
+            lines.append("  ".join([r.get(c, "") + " " * (widths[c] - look.width_of(r.get(c, "")))
+                                    for c in lead] + [r["across"]]))
+            continue
+        lines.append("  ".join(r.get(c, "") + " " * (widths[c] - look.width_of(r.get(c, "")))
+                               for c in columns).rstrip())
+    return lines
+
+
+def table(rows_for, width):
+    """Lines for the accounts: rows_for(bars) gives their cells. The widest layout that fits."""
+    for bars, left_out in LAYOUTS:
+        rows = rows_for(bars)
+        columns = [c for c in ORDER if c not in left_out]
+        lines = lay_out(rows, columns)
+        measured = [line for line, row in zip(lines, [{}] + rows) if "across" not in row]
+        if max(look.width_of(line) for line in measured) <= width:
+            return lines
     return lines
 
 
@@ -449,15 +489,17 @@ def ordered(entries, board, sort, now):
 
 
 def account_rows(board, now, sort, stale_after):
+    """The accounts in order, and rows_for(bars) giving their cells for table()."""
     current = accounts_tool.global_folder()
     entries = ordered(board.accounts(), board, sort, now)
-    rows = []
     with board.lock:
-        for folder, names, email in entries:
-            row = board.rows.get(str(folder)) or {}
-            rows.append(row_cells(folder, names, email, row, now, stale_after,
-                                  folder == current, str(folder) in board.busy))
-    return entries, rows
+        known = [(board.rows.get(str(folder)) or {}, str(folder) in board.busy) for folder, _, _ in entries]
+
+    def rows_for(bars):
+        return [row_cells(folder, names, email, row, now, stale_after, folder == current, busy, bars)
+                for (folder, names, email), (row, busy) in zip(entries, known)]
+
+    return entries, rows_for
 
 
 # --- printing once, and the live view -------------------------------------------
@@ -468,9 +510,9 @@ def print_once(width=None):
     board = Board()
     board.refresh(min_age=PRINT_GAP)
     now = time.time()
-    _, rows = account_rows(board, now, SORTS[0], float("inf"))
+    _, rows_for = account_rows(board, now, SORTS[0], float("inf"))
     width = width or (os.get_terminal_size().columns if sys.stdout.isatty() else 200)
-    for line in table(rows, width):
+    for line in table(rows_for, width):
         print(line if sys.stdout.isatty() else look.ANSI.sub("", line))
     return 0
 
@@ -522,9 +564,9 @@ def live(every):
         while True:
             now = time.time()
             size = os.get_terminal_size()
-            entries, rows = account_rows(board, now, sort, 2 * every + 60)
-            selected = max(0, min(selected, len(rows) - 1))
-            lines = table(rows, size.columns - 2)
+            entries, rows_for = account_rows(board, now, sort, 2 * every + 60)
+            selected = max(0, min(selected, len(entries) - 1))
+            lines = table(rows_for, size.columns - 2)
             body = [(paint("›", BLUE, bold=True) if index == selected else " ") + " " + line
                     for index, line in enumerate(lines[1:])]
             if board.busy:
