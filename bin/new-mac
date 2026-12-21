@@ -25,6 +25,8 @@
 #   8. pipx tools, Claude Code, herdr, and the moshi-hook service
 #   9. macOS settings: macos.sh, and macos-always-on.sh with --always-on
 #  10. App Store apps, once you are signed in to the App Store
+#  11. Xcode's licence, for you to read and accept, if the App Store installed
+#      Xcode: until then git and the other developer tools refuse to run
 # Last, it lists what only you can do: sign-ins and a few manual installs.
 # Bash 3.2 (what macOS ships) runs it, since nothing else exists yet.
 
@@ -63,6 +65,21 @@ STATUS=0
 heading() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
 # step NAME CHECK ACTION: run ACTION unless CHECK (a function) succeeds.
+# 11. Xcode's licence. Once the App Store has installed Xcode, macOS points the
+# developer tools at it, and git, swift and the rest stop with "You have not
+# agreed to the Xcode license agreements" until it is accepted. Accepting is
+# yours to do: this opens the licence for you.
+have_xcode_licence() { [ ! -d /Applications/Xcode.app ] || xcodebuild -license check; }
+accept_xcode_licence() {
+	if [ ! -t 0 ]; then
+		echo "Skipped: run sudo xcodebuild -license yourself, then new-mac again."
+		return 1
+	fi
+	echo "Xcode is installed. Until its licence is accepted, git and the other developer"
+	echo "tools refuse to run. It opens now: Space pages down; type agree at the end."
+	sudo xcodebuild -license
+}
+
 step() {
 	if "$2" >/dev/null 2>&1; then
 		printf '  done: %s\n' "$1"
@@ -261,6 +278,7 @@ step "pipx tools, Claude Code, herdr, moshi-hook" have_extras install_extras
 step "macOS settings (macos.sh)" have_macos apply_macos
 step "Always-on settings (macos-always-on.sh)" have_always_on apply_always_on
 step "App Store apps" have_mas install_mas
+step "Xcode licence" have_xcode_licence accept_xcode_licence
 
 [ "$DRY_RUN" = 1 ] && exit 0
 

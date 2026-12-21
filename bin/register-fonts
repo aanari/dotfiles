@@ -13,8 +13,6 @@
 #   register-fonts --if-changed   the same, but only when the folder's fonts
 #                                 changed since the last run (fresh runs this:
 #                                 it costs nothing when nothing changed)
-#
-# It needs swift, which the Xcode command line tools bring.
 
 set -u
 FONTS="$HOME/Library/Fonts"
@@ -26,33 +24,28 @@ now=$(cd "$FONTS" && /usr/bin/stat -f '%N %z %m' ./*.ttf ./*.otf ./*.ttc 2>/dev/
 if [ "${1:-}" = --if-changed ] && [ -f "$STAMP" ] && [ "$now" = "$(cat "$STAMP")" ]; then
 	exit 0
 fi
-if ! command -v swift >/dev/null; then
-	echo "register-fonts: swift is missing (xcode-select --install), so fonts were not registered" >&2
-	exit 1
-fi
 
-program=$(mktemp -t register-fonts) || exit 1
-trap 'rm -f "$program" "$program.swift"' EXIT
-mv "$program" "$program.swift" && cat > "$program.swift" <<'SWIFT'
-import CoreText
-import Foundation
-
-let folder = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Fonts")
-let files = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
-    .filter { ["ttf", "otf", "ttc"].contains($0.pathExtension.lowercased()) }
-    .sorted { $0.lastPathComponent < $1.lastPathComponent }
-var failed = false
-for file in files where CTFontManagerGetScopeForURL(file as CFURL) == .none {
-    var error: Unmanaged<CFError>?
-    if CTFontManagerRegisterFontsForURL(file as CFURL, .persistent, &error) {
-        print("registered \(file.lastPathComponent)")
-    } else {
-        failed = true
-        let why = error.map { "\($0.takeRetainedValue())" } ?? "no reason given"
-        FileHandle.standardError.write("register-fonts: \(file.lastPathComponent): \(why)\n".data(using: .utf8)!)
-    }
+# JavaScript for Automation, not swift: swift stops working when Xcode is
+# installed and its licence is not yet accepted, which is just when a new Mac
+# runs this.
+/usr/bin/osascript -l JavaScript - <<'JS' || exit 1
+ObjC.import("Foundation");
+ObjC.import("CoreText");
+var folder = $.NSHomeDirectory().js + "/Library/Fonts";
+var names = ObjC.deepUnwrap($.NSFileManager.defaultManager.contentsOfDirectoryAtPathError(folder, null)) || [];
+var failed = [], out = [];
+names.sort().forEach(function (name) {
+  if (!/\.(ttf|otf|ttc)$/i.test(name)) return;
+  var url = $.NSURL.fileURLWithPath(folder + "/" + name);
+  if ($.CTFontManagerGetScopeForURL(url) != 0) return;           // macOS knows it already
+  if ($.CTFontManagerRegisterFontsForURL(url, 2, null)) out.push("registered " + name);  // 2: this user, kept
+  else failed.push(name);
+});
+if (failed.length) {
+  $.NSFileHandle.fileHandleWithStandardError.writeData(
+    $("register-fonts: macOS would not register " + failed.join(", ") + "\n").dataUsingEncoding($.NSUTF8StringEncoding));
+  $.exit(1);
 }
-exit(failed ? 1 : 0)
-SWIFT
-swift "$program.swift" || exit 1
+out.join("\n");
+JS
 mkdir -p "$(dirname "$STAMP")" && printf '%s\n' "$now" > "$STAMP"
