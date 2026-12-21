@@ -209,6 +209,7 @@ npm "@earendil-works/pi-coding-agent"
 npm "@openai/codex"
 npm "@unocss/language-server"
 npm "ccusage"
+npm "chrome-devtools-mcp" # drives bin/agent-browser's Chrome for Claude
 npm "firebase-tools"
 npm "svgo"
 npm "vercel"

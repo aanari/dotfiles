@@ -246,6 +246,8 @@ fresh_after_build() {
 	~/bin/claude-as sync
 	# Chrome's native host for the claude-as extension (config/chrome/claude-as).
 	~/bin/claude-as-chrome install
+	# The agent-browser MCP server in every account (bin/agent-browser).
+	~/bin/agent-browser install
 	~/bin/claude-settings-sync
 	~/bin/claude-settings-sync "${FRESH_LOCAL:-$HOME/.dotfiles}/config/antigravity/settings.json" \
 		~/.gemini/antigravity-cli/settings.json

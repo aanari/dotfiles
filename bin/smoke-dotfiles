@@ -82,6 +82,9 @@ pass "claude tools tests"
   fail "claude-as-chrome does not work under /usr/bin/python3 (Chrome runs it with that)"
 pass "claude-as-chrome under macOS's python3"
 
+python3 -m unittest discover -s tests -p 'test_agent_*.py'
+pass "agent-browser tests"
+
 if command -v node >/dev/null; then
   node --test tests/test_claude_as_chrome.mjs >/dev/null || fail "claude-as Chrome extension tests"
   pass "claude-as Chrome extension tests"

@@ -278,10 +278,11 @@ Sign in (each once):
   - 1Password, with Settings > Developer > Integrate with 1Password CLI on (op)
   - Tailscale (from the App Store)
   - Claude: claude-as add (opens the browser once per account)
-  - Chrome: sign in, add the Claude extension and sign it in, then load
-    claude-as's: chrome://extensions, Developer mode on, Load unpacked,
-    ~/.dotfiles/config/chrome/claude-as (claude.ai then follows claude-as use;
-    claude.ai asks once per account for a sign-in)
+  - Agent browser (the Chrome Claude drives on any account): agent-browser open,
+    then sign in there to the sites Claude should reach
+  - Chrome: sign in, add the Claude extension and sign it in. To have claude.ai
+    follow claude-as use, load claude-as's extension: chrome://extensions,
+    Developer mode on, Load unpacked, ~/.dotfiles/config/chrome/claude-as
   - Codex: codex login
   - Google Cloud: gcloud auth login (Alpha's cloud-sql-proxy uses it)
   - AWS: aws configure (or aws configure sso)

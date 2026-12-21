@@ -1,7 +1,7 @@
-// claude-as for Chrome. Claude in Chrome follows whatever account claude.ai
-// is signed in to in this Chrome profile, and Claude Code only drives a
-// browser signed in to its own account. So this keeps claude.ai signed in to
-// the account `claude-as use` picked, by swapping claude.ai's cookies.
+// claude-as for Chrome: keeps claude.ai signed in to the account
+// `claude-as use` picked, by swapping claude.ai's cookies. Claude in Chrome
+// follows claude.ai's account only where Anthropic has turned that on; see
+// bin/claude-as-chrome.
 //
 // bin/claude-as-chrome is the other half (Chrome's native messaging host):
 // it says which account is wanted, sends that account's kept cookies, and

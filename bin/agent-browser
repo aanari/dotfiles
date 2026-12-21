@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""agent-browser: a Chrome for Claude to drive, whatever account it runs as.
+
+Claude in Chrome is tied to one claude.ai account, and moving it to another
+takes clicks in its side panel. This browser has no such tie: it is a second
+Chrome with its own profile and a debugging port on this Mac only
+(127.0.0.1:9333), and every Claude Code account gets the same MCP server
+for it (chrome-devtools-mcp, Google's, as "agent-browser"). So after
+`claude-as use NAME` there is nothing to do, and several accounts can use it
+at once. It starts when a Claude session starts, without a window and
+without taking the keyboard, and stays running.
+
+Its profile is its own (Chrome refuses a debugging port on the everyday
+profile): sign in once, there, to the sites Claude should reach, with
+`agent-browser open`. Any program on this Mac can drive it through the port,
+so sign in only to what agents need. Scripts that speak the DevTools protocol
+on port 9333 (~/.claude/seo-tools) reach the same browser.
+
+Usage:
+  agent-browser               whether it is running, and which accounts have it
+  agent-browser open [URL]    start it if needed and bring it to the front
+  agent-browser start         start it in the background, if it is not running
+  agent-browser stop          quit it
+  agent-browser install       give every claude-as account the MCP server
+                              (fresh and claude-as add run this)
+  agent-browser mcp           what Claude Code runs: start the browser if
+                              needed, then become the MCP server
+
+AGENT_BROWSER_PORT and AGENT_BROWSER_PROFILE change the port and the profile
+folder (~/Library/Application Support/Agent Browser).
+"""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parent
+HOME = Path.home()
+PORT = int(os.environ.get("AGENT_BROWSER_PORT") or 9333)
+PROFILE = Path(os.environ.get("AGENT_BROWSER_PROFILE")
+               or HOME / "Library" / "Application Support" / "Agent Browser")
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+SERVER = "agent-browser"
+# The command each account's Claude Code runs; ~/bin is where fresh links this.
+COMMAND = [str(HOME / "bin" / "agent-browser"), "mcp"]
+# No window at start (one would come to the front); pages Claude opens get
+# one behind the others. Kept working while hidden or behind other windows.
+CHROME_ARGS = ["--no-startup-window", "--no-first-run", "--no-default-browser-check",
+               "--hide-crash-restore-bubble",
+               "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
+               "--disable-background-timer-throttling"]
+# New tabs open behind what is in front; no usage statistics or page URLs to Google.
+MCP_ARGS = ["--no-usage-statistics", "--no-performance-crux", "--backgroundNewPages",
+            "--screenshotFormat", "jpeg"]
+
+
+def load(name, filename):
+    loader = importlib.machinery.SourceFileLoader(name, str(BIN / filename))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def say(text):
+    """To stderr: under `mcp`, stdout belongs to the protocol."""
+    print(text, file=sys.stderr)
+
+
+# --- the browser ------------------------------------------------------------------
+
+def version(timeout=1.0):
+    """What the debugging port says is running there; None when nothing answers."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/version", timeout=timeout) as response:
+            return json.load(response)
+    except (OSError, ValueError):
+        return None
+
+
+def chrome_args():
+    return [f"--user-data-dir={PROFILE}", f"--remote-debugging-port={PORT}", *CHROME_ARGS]
+
+
+def start(wait=20.0):
+    """Start the browser in the background unless it is running; True once its port answers."""
+    if version():
+        return True
+    if not os.path.exists(CHROME):
+        say("agent-browser: Google Chrome is not installed")
+        return False
+    PROFILE.mkdir(parents=True, exist_ok=True)
+    # -n: its own instance beside the everyday Chrome; -g -j: in the background, hidden.
+    subprocess.run(["open", "-gjna", "Google Chrome", "--args", *chrome_args()], check=False)
+    end = time.time() + wait
+    while time.time() < end:
+        if version(0.5):
+            return True
+        time.sleep(0.25)
+    say(f"agent-browser: Chrome did not open port {PORT}")
+    return False
+
+
+def pid():
+    """The browser's main process: the one started with our profile folder."""
+    found = subprocess.run(["pgrep", "-f", "--", f"--user-data-dir={PROFILE}"], capture_output=True, text=True)
+    for line in found.stdout.split():
+        command = subprocess.run(["ps", "-o", "command=", "-p", line], capture_output=True, text=True).stdout
+        if "--type=" not in command and "Google Chrome" in command:
+            return int(line)
+    return None
+
+
+def cmd_open(url=None):
+    if not start():
+        return 1
+    # A second launch with the same profile hands the URL to the running
+    # browser, which opens it and comes to the front.
+    # (Only the profile is passed: --no-startup-window would stop it opening the URL.)
+    subprocess.run(["open", "-na", "Google Chrome", "--args", f"--user-data-dir={PROFILE}",
+                    url or "about:blank"], check=False)
+    return 0
+
+
+def cmd_stop():
+    main = pid()
+    if main is None:
+        print("not running")
+        return 0
+    os.kill(main, signal.SIGTERM)
+    end = time.time() + 10
+    while time.time() < end and version(0.3):
+        time.sleep(0.2)
+    print("stopped")
+    return 0
+
+
+# --- the MCP server, in every account ----------------------------------------------
+
+def registered(folder, accounts_tool):
+    """True, False, or None for a folder Claude Code has not written its config to yet."""
+    config = accounts_tool.config_file(folder)
+    if not config.is_file():
+        return None
+    server = (accounts_tool.load_json(config).get("mcpServers") or {}).get(SERVER) or {}
+    return [server.get("command"), *(server.get("args") or [])] == COMMAND
+
+
+def cmd_install(quiet=False):
+    accounts_tool = load("claude_as_for_agent_browser", "claude-as")
+    if not shutil.which("claude"):
+        return 0
+    failed = 0
+    for folder, names in accounts_tool.accounts().items():
+        if registered(folder, accounts_tool) is not False:
+            continue
+        env = accounts_tool.environment(folder)
+        # Claude Code keeps the file; its own command changes it.
+        subprocess.run(["claude", "mcp", "remove", "--scope", "user", SERVER], env=env, capture_output=True)
+        added = subprocess.run(["claude", "mcp", "add", "--scope", "user", SERVER, "--", *COMMAND],
+                               env=env, capture_output=True, text=True)
+        name = ", ".join(names) or accounts_tool.tilde(folder)
+        if added.returncode:
+            failed = 1
+            say(f"agent-browser: could not add the MCP server to {name}: {(added.stderr or added.stdout).strip()}")
+        elif not quiet:
+            print(f"{name}: added the agent-browser MCP server (new sessions have it)")
+    return failed
+
+
+def cmd_mcp():
+    server = shutil.which("chrome-devtools-mcp")
+    if not server:
+        say("agent-browser: chrome-devtools-mcp is not installed (npm install -g chrome-devtools-mcp)")
+        return 1
+    if not start():
+        return 1
+    os.execv(server, [server, "--browserUrl", f"http://127.0.0.1:{PORT}", *MCP_ARGS])
+
+
+def cmd_status():
+    running = version()
+    if running:
+        print(f"running: {running.get('Browser', 'Chrome')} on 127.0.0.1:{PORT}, profile {PROFILE}")
+    else:
+        print("not running (starts with the next Claude session, or: agent-browser start)")
+    accounts_tool = load("claude_as_for_agent_browser", "claude-as")
+    have, lack = [], []
+    for folder, names in accounts_tool.accounts().items():
+        state = registered(folder, accounts_tool)
+        if state is not None:
+            (have if state else lack).append(", ".join(names) or accounts_tool.tilde(folder))
+    print("accounts with it: " + (", ".join(have) or "none"))
+    if lack:
+        print("accounts without it: " + ", ".join(lack) + "  (agent-browser install)")
+    if not shutil.which("chrome-devtools-mcp"):
+        print("chrome-devtools-mcp is not installed: npm install -g chrome-devtools-mcp")
+    return 0
+
+
+def main(argv):
+    args = argv[1:]
+    if not args:
+        return cmd_status()
+    if args == ["start"]:
+        return 0 if start() else 1
+    if args[0] == "open" and len(args) <= 2:
+        return cmd_open(*args[1:])
+    if args == ["stop"]:
+        return cmd_stop()
+    if args == ["install"]:
+        return cmd_install()
+    if args == ["mcp"]:
+        return cmd_mcp()
+    if args[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    say("usage: agent-browser [open [URL] | start | stop | install | mcp]")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """claude-as-chrome: Chrome follows `claude-as use`.
 
-Claude in Chrome follows whatever account claude.ai is signed in to in its
-Chrome profile, and Claude Code only drives a browser signed in to its own
-account. So for browser use to work after `claude-as use NAME`, claude.ai in
-Chrome must be signed in as NAME. A small extension, config/chrome/claude-as,
-does that by swapping claude.ai's cookies; this script is its native
+After `claude-as use NAME`, claude.ai in Chrome moves to NAME as well. A
+small extension, config/chrome/claude-as, does that by swapping claude.ai's
+cookies; this script is its native
 messaging host. Chrome starts it; it tells the extension which account is
 wanted (the one `claude-as use` wrote to ~/.config/claude-as/current, and
 again whenever that changes) and keeps each account's claude.ai cookies in
@@ -16,6 +14,13 @@ The first switch to an account opens claude.ai's sign-in page: sign in there
 as that account once. After that, switching takes a few seconds and reloads
 the claude.ai tabs that are open. A pane pinned to another account
 (claude-as env NAME) does not move Chrome: Chrome follows `use` only.
+
+Claude in Chrome (Anthropic's extension) keeps its own sign-in. It can follow
+claude.ai's, but only where Anthropic has turned that on (its cic_follow_site
+setting; off as of December 2026), and Claude Code drives it only when both
+are on one account. Until it follows, moving it takes Log out and Log in in
+its side panel. For browser use that works on every account with nothing to
+switch, there is bin/agent-browser.
 
 Usage:
   claude-as-chrome install       register the native host with Chrome (fresh
@@ -256,10 +261,10 @@ def describe(result, target):
     if state == "already":
         return f"Chrome: claude.ai is already {name}"
     if state == "switched":
-        return f"Chrome: claude.ai and Claude in Chrome switched to {name}"
+        return f"Chrome: claude.ai switched to {name}"
     if state == "sign_in":
         return (f"Chrome: sign in to claude.ai as {target['email'] or name} in the tab that opened "
-                "(the first time only); Claude in Chrome follows")
+                "(the first time only)")
     if state == "signed_in":
         return f"Chrome: signed in as {name}"
     if state == "other_account":

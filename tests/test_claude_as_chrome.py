@@ -186,7 +186,7 @@ class ClaudeAsChromeTest(unittest.TestCase):
 
         threading.Thread(target=extension_answers).start()
         self.assertEqual(self.chrome.follow(self.work, wait=5),
-                         "Chrome: claude.ai and Claude in Chrome switched to work")
+                         "Chrome: claude.ai switched to work")
 
     def test_follow_passes_on_a_first_sign_in(self):
         self.chrome.cmd_install(quiet=True)

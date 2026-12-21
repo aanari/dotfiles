@@ -57,6 +57,18 @@ if sys.argv[1:3] == ["auth", "login"]:
     items = json.load(open(db)) if os.path.exists(db) else {}
     items[service] = json.dumps({"claudeAiOauth": {"accountUuid": "acct-" + email, "accessToken": "secret"}})
     json.dump(items, open(db, "w"))
+if sys.argv[1:3] in (["mcp", "add"], ["mcp", "remove"]):
+    # As Claude Code keeps user-scope servers: in the folder's .claude.json.
+    config = os.path.join(folder, ".claude.json") if folder else os.path.join(os.environ["HOME"], ".claude.json")
+    data = json.load(open(config)) if os.path.exists(config) else {}
+    servers = data.setdefault("mcpServers", {})
+    rest = [a for a in sys.argv[3:] if a not in ("--scope", "user")]
+    if sys.argv[2] == "add":
+        name, command = rest[0], rest[rest.index("--") + 1:]
+        servers[name] = {"type": "stdio", "command": command[0], "args": command[1:]}
+    else:
+        servers.pop(rest[0], None)
+    json.dump(data, open(config, "w"))
 """
 
 
@@ -120,10 +132,12 @@ class ClaudeAsTest(unittest.TestCase):
         return subprocess.run([sys.executable, str(SCRIPT), *args], env={**self.env, **env},
                               capture_output=True, text=True)
 
-    def calls(self):
+    def calls(self, mcp=False):
+        """claude's runs; those that register the agent-browser MCP server only when asked."""
         if not self.log.exists():
             return []
-        return [json.loads(line) for line in self.log.read_text().splitlines()]
+        runs = [json.loads(line) for line in self.log.read_text().splitlines()]
+        return [run for run in runs if (run["argv"][:1] == ["mcp"]) == mcp]
 
     def test_keychain_item_names_match_claude_code(self):
         # Observed on a real Mac: this folder's sign-in is in ...-c0983131.
@@ -256,6 +270,18 @@ class ClaudeAsTest(unittest.TestCase):
         self.run_tool("use", "personal")
         self.assertEqual(state.read_text(), "")  # the default: CLAUDE_CONFIG_DIR unset
         self.assertEqual(self.run_tool("env").stdout, "unset CLAUDE_AS\nunset CLAUDE_CONFIG_DIR\n")
+
+    def test_a_sign_in_gives_every_account_the_agent_browser_server_once(self):
+        result = self.run_tool("add", "work", "me@work.example")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        command = {"type": "stdio", "command": str(self.home / "bin" / "agent-browser"), "args": ["mcp"]}
+        for config in (self.home / ".claude.json", self.home / ".claude-work" / ".claude.json"):
+            self.assertEqual(json.loads(config.read_text())["mcpServers"], {"agent-browser": command}, config)
+        added = [run for run in self.calls(mcp=True) if run["argv"][1] == "add"]
+        self.assertEqual(sorted(run["dir"] or "" for run in added), ["", str(self.home / ".claude-work")])
+        self.assertFalse(any(run["child"] for run in added))
+        self.run_tool("login", "work")
+        self.assertEqual(len([run for run in self.calls(mcp=True) if run["argv"][1] == "add"]), 2, "not again")
 
     def test_use_says_what_chrome_does_once_its_extension_is_loaded(self):
         folder = self.add_folder("work", "me@work.example")

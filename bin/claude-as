@@ -39,8 +39,9 @@ it as each prompt is drawn, so open panes follow at their next prompt. A pane
 or project pinned with `env NAME`, which sets CLAUDE_AS, keeps its own account.
 Sessions already running keep theirs: Claude Code cannot switch a live one.
 Chrome follows `use` too, once its extension is loaded (bin/claude-as-chrome):
-claude.ai there, and so Claude in Chrome, moves to the same account, so that
-browser use keeps working.
+claude.ai there moves to the same account. Browser use does not depend on
+that: every account gets the agent-browser MCP server (bin/agent-browser), a
+Chrome of its own that any account drives.
 
 Usage:
   claude-as                     list accounts (* marks this shell's)
@@ -514,6 +515,17 @@ def cmd_run(name, args):
     os.execvpe("claude", ["claude", *args], environment(folder))
 
 
+def with_agent_browser(result):
+    """After a sign-in: give accounts that lack it the agent-browser MCP server."""
+    tool = Path(__file__).resolve().parent / "agent-browser"
+    if tool.is_file():
+        try:
+            subprocess.run([str(tool), "install"], timeout=120)
+        except (OSError, subprocess.TimeoutExpired):
+            pass  # the browser's trouble must not fail a sign-in
+    return result
+
+
 def main(argv):
     args = argv[1:]
     try:
@@ -524,11 +536,11 @@ def main(argv):
             print(__doc__.strip())
             return 0
         if command == "add" and len(rest) == 2:
-            return cmd_add(*rest)
+            return with_agent_browser(cmd_add(*rest))
         if command == "add" and not rest:
-            return cmd_add_all()
+            return with_agent_browser(cmd_add_all())
         if command == "login" and len(rest) in (1, 2):
-            return cmd_login(*rest)
+            return with_agent_browser(cmd_login(*rest))
         if command == "env" and len(rest) <= 1:
             return cmd_env(*rest)
         if command == "use" and len(rest) <= 1:
