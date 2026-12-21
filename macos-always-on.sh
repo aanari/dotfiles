@@ -1,9 +1,11 @@
 #!/bin/bash
 # Settings for a Mac that stays on as a server (the Mac mini): never sleeps,
-# comes back after a power cut, and can be reached over SSH and Screen
-# Sharing. Run after macos.sh; bin/new-mac --always-on does both. Safe to rerun.
+# never locks its screen from idleness, comes back after a power cut, and can
+# be reached over SSH and Screen Sharing. Run after macos.sh; bin/new-mac
+# --always-on does both. Safe to rerun.
 #
 # Undo the power settings with: sudo pmset -a restoredefaults
+# Undo the screen saver with:   defaults -currentHost delete com.apple.screensaver idleTime
 
 set -u
 sudo -v || exit 1
@@ -11,10 +13,20 @@ sudo -v || exit 1
 say() { printf '\n== %s\n' "$*"; }
 
 say "Power: never sleep, keep the network up, restart after a power cut or freeze"
-sudo pmset -a sleep 0 disksleep 0 displaysleep 15 powernap 1
+sudo pmset -a sleep 0 disksleep 0 displaysleep 0 powernap 1
 sudo pmset -a tcpkeepalive 1 womp 1 autorestart 1
 sudo systemsetup -setrestartfreeze on >/dev/null 2>&1 || true
 pmset -g | grep -E '^ (sleep|disksleep|displaysleep|womp|autorestart|tcpkeepalive|powernap) '
+
+# Agents that drive apps here (cua-driver) cannot work behind the lock screen,
+# and nothing should hold the login password to unlock it. macOS locks when the
+# screen saver starts or the display turns off, so neither happens: the display
+# stays on (displaysleep 0 above) and the screen saver is off. Locking by hand
+# (Control-Command-Q) still asks for the password. Whoever can reach this Mac
+# while it runs can use it; FileVault still protects it when it is shut down.
+say "Screen lock: never from idleness (screen saver off, display stays on)"
+defaults -currentHost write com.apple.screensaver idleTime -int 0
+echo "screen saver idle time: $(defaults -currentHost read com.apple.screensaver idleTime)"
 
 say "Remote Login (SSH)"
 if sudo systemsetup -getremotelogin 2>/dev/null | grep -q ': On'; then
