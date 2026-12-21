@@ -77,6 +77,11 @@ pass "slk config sync tests"
 python3 -m unittest discover -s tests -p 'test_claude_*.py'
 pass "claude tools tests"
 
+# macos.sh quits apps to apply settings; quitting the terminal would end new-mac mid-run.
+sed -n '/^for app in/,/; do$/p' macos.sh | grep -qE '"(Terminal|Ghostty|iTerm2?)"' &&
+  fail "macos.sh quits a terminal app, which ends new-mac while it runs"
+pass "macos.sh leaves the terminal running"
+
 python3 -m unittest discover -s tests -p 'test_agent_*.py'
 pass "agent-browser tests"
 
