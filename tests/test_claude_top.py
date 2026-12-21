@@ -147,7 +147,7 @@ class ClaudeTopTest(unittest.TestCase):
         self.assertEqual(self.top.check(self.work), {"problem": "not signed in"})
         self.creds[self.work] = self.token("busy")
         self.answers["busy"] = urllib.error.HTTPError("u", 429, "slow down", {}, None)
-        self.assertEqual(self.top.check(self.work)["problem"], "asked too often; trying later")
+        self.assertTrue(self.top.check(self.work)["problem"].startswith("asked too often; next try "))
 
     def test_the_board_keeps_last_answers_without_sign_ins(self):
         self.creds[self.home / ".claude"] = self.token("me")
@@ -158,6 +158,34 @@ class ClaudeTopTest(unittest.TestCase):
         self.assertEqual(set(saved), {str(self.home / ".claude"), str(self.work)})
         self.assertNotIn("accessToken", self.top.CACHE.read_text())
         self.assertEqual(self.top.Board().rows[str(self.work)]["plan"], "Max 20x")
+
+    def test_each_account_is_asked_about_once_per_interval_even_across_runs(self):
+        self.creds[self.home / ".claude"] = self.token("me")
+        self.creds[self.work] = self.token("work")
+        board = self.top.Board()
+        self.assertEqual(board.refresh(min_age=self.top.EVERY), 2)
+        self.assertEqual(board.refresh(min_age=self.top.EVERY), 0)
+        self.assertEqual(self.top.Board().refresh(min_age=self.top.EVERY), 0)  # opened again
+        self.assertEqual(self.top.Board().refresh(min_age=self.top.PRINT_GAP), 0)  # --print soon after
+        self.assertEqual(len(self.asked), 2)
+        upcoming = board.next_check(self.top.EVERY)
+        self.assertAlmostEqual(upcoming, time.time() + self.top.EVERY, delta=5)
+
+    def test_too_many_requests_leaves_the_account_alone_for_a_while(self):
+        self.creds[self.work] = self.token("busy")
+        self.answers["busy"] = urllib.error.HTTPError("u", 429, "slow down", {"Retry-After": "7200"}, None)
+        board = self.top.Board()
+        board.refresh()
+        row = board.rows[str(self.work)]
+        self.assertAlmostEqual(row["retry_at"], time.time() + 7200, delta=5)
+        self.assertEqual(board.refresh(min_age=0), 1, "only ~/.claude, which has no sign-in")
+        self.assertEqual(self.asked, ["busy"])
+        self.assertIn("retry_at", self.top.Board().rows[str(self.work)], "kept across runs")
+        self.answers["short"] = urllib.error.HTTPError("u", 429, "slow down", {}, None)
+        self.creds[self.work] = self.token("short")
+        board.rows[str(self.work)]["retry_at"] = 0
+        board.refresh(min_age=0)
+        self.assertAlmostEqual(board.rows[str(self.work)]["retry_at"], time.time() + self.top.BACKOFF, delta=5)
 
     def test_a_problem_keeps_the_last_numbers(self):
         board = self.top.Board()

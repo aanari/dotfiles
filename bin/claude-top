@@ -9,7 +9,10 @@ when at that rate it would run out about as the window ends, red when sooner
 or past 90%. The tick in a bar marks where an even pace would be by now.
 
 It asks the usage endpoint Claude Code's /usage asks, with each account's
-saved sign-in, every 5 minutes. A sign-in that has expired (the account has
+saved sign-in, every 30 minutes, and gently: each account at most once per
+interval however often claude-top is opened (answers are kept between runs),
+at most once a minute when you press r, and not at all for 30 minutes (or as
+long as the server says) after "too many requests". A sign-in that has expired (the account has
 not been used for a few hours) is renewed by Claude Code itself, by running
 `claude -p /usage --no-session-persistence` as that account: no model call,
 no session saved. This script never writes a sign-in.
@@ -21,8 +24,9 @@ order (as listed, most weekly room first, soonest weekly reset first); q quits.
 Usage:
   claude-top              the live view
   claude-top --print      print the table once and exit (also what happens
-                          when the output is not a terminal)
-  claude-top --every MIN  minutes between refreshes (default 5)
+                          when the output is not a terminal); asks again only
+                          about accounts last asked about 5 minutes ago or more
+  claude-top --every MIN  minutes between checks of each account (default 30)
 
 Last results are kept, without sign-ins, in ~/.cache/claude-top/usage.json,
 so the view opens with them (dimmed) while it asks again.
@@ -70,6 +74,11 @@ USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 WINDOWS = {"five_hour": 5 * 3600, "seven_day": 7 * 86400}
 SORTS = ("as listed", "most room", "soonest reset")
 # Lower numbers stay longest when the table is too wide.
+EVERY = 30 * 60          # between checks of one account in the live view
+PRINT_GAP = 5 * 60       # --print reuses answers younger than this
+MANUAL_GAP = 60          # r asks again only about accounts older than this
+BACKOFF = 30 * 60        # after "too many requests", at least this long
+KEPT = ("plan", "usage", "fetched", "tried", "retry_at", "problem")
 # Plain output (not a terminal) shows numbers without bars.
 PLAIN = False
 KEEP = {"name": 0, "week": 1, "resets": 2, "5h": 3, "models": 4, "plan": 5, "email": 6}
@@ -205,8 +214,16 @@ def check(folder, now=None):
     except Expired:
         return {"plan": plan_of(creds), "problem": "sign-in expired"}
     except urllib.error.HTTPError as error:
-        problem = {401: "sign-in expired", 429: "asked too often; trying later"}.get(error.code,
-                                                                                 f"HTTP {error.code}")
+        if error.code == 429:
+            wait = BACKOFF
+            try:
+                wait = max(wait, int((error.headers or {}).get("Retry-After") or 0))
+            except (TypeError, ValueError):
+                pass
+            retry_at = time.time() + wait
+            return {"plan": plan_of(creds), "retry_at": retry_at,
+                    "problem": f"asked too often; next try {local_time(retry_at, time.time())}"}
+        problem = {401: "sign-in expired"}.get(error.code, f"HTTP {error.code}")
         return {"plan": plan_of(creds), "problem": problem}
     except (urllib.error.URLError, OSError, ValueError) as error:
         reason = getattr(error, "reason", None) or error
@@ -225,14 +242,13 @@ class Board:
         self.lock = threading.Lock()
         self.rows = {}
         self.busy = set()
-        self.refreshed_at = None
         try:
             saved = json.loads(CACHE.read_text())
         except (OSError, ValueError):
             saved = {}
         for key, row in saved.items() if isinstance(saved, dict) else ():
             if isinstance(row, dict):
-                self.rows[key] = {k: row[k] for k in ("plan", "usage", "fetched") if k in row}
+                self.rows[key] = {k: row[k] for k in KEPT if k in row}
 
     def accounts(self):
         """[(folder, names, email)] in claude-as order, ~/.claude first."""
@@ -248,13 +264,13 @@ class Board:
         with self.lock:
             row = dict(self.rows.get(key) or {})
             row.pop("problem", None)
+            row.pop("retry_at", None)
             row.update(answer)
             self.rows[key] = row
 
     def save(self):
         with self.lock:
-            kept = {k: {f: v for f, v in row.items() if f in ("plan", "usage", "fetched")}
-                    for k, row in self.rows.items()}
+            kept = {k: {f: v for f, v in row.items() if f in KEPT} for k, row in self.rows.items()}
         try:
             CACHE.parent.mkdir(parents=True, exist_ok=True)
             tmp = CACHE.with_name(f".{CACHE.name}.{os.getpid()}")
@@ -263,25 +279,44 @@ class Board:
         except OSError:
             pass
 
-    def refresh(self, wanted=None):
-        folders = [folder for folder, _, _ in self.accounts()]
-        folders = [f for f in folders if wanted is None or f in wanted]
+    def due(self, folder, min_age, now):
+        """Whether to ask about an account: not asked for min_age, and not told to wait."""
+        row = self.rows.get(str(folder)) or {}
+        return now >= (row.get("retry_at") or 0) and now - (row.get("tried") or 0) >= min_age
+
+    def next_check(self, every):
+        """When the live view next asks about some account; None before any answer."""
         with self.lock:
+            times = [max((row.get("tried") or 0) + every, row.get("retry_at") or 0)
+                     for row in self.rows.values() if row.get("tried")]
+        return min(times) if times else None
+
+    def last_check(self):
+        with self.lock:
+            return max([row.get("tried") or 0 for row in self.rows.values()] or [0]) or None
+
+    def refresh(self, min_age=0):
+        """Ask about every account that is due; returns how many were asked about."""
+        now = time.time()
+        with self.lock:
+            folders = [folder for folder, _, _ in self.accounts() if self.due(folder, min_age, now)]
             self.busy.update(str(f) for f in folders)
+        if not folders:
+            return 0
 
         def one(folder):
             try:
-                self.take(folder, check(folder))
+                self.take(folder, {**check(folder), "tried": time.time()})
             except Exception as error:  # one account's trouble must not stop the rest
-                self.take(folder, {"problem": f"error: {error}"})
+                self.take(folder, {"problem": f"error: {error}", "tried": time.time()})
             finally:
                 with self.lock:
                     self.busy.discard(str(folder))
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(folders))) as pool:
             list(pool.map(one, folders))
-        self.refreshed_at = time.time()
         self.save()
+        return len(folders)
 
 
 # --- the table ------------------------------------------------------------------
@@ -431,7 +466,7 @@ def print_once(width=None):
     global PLAIN
     PLAIN = not sys.stdout.isatty()
     board = Board()
-    board.refresh()
+    board.refresh(min_age=PRINT_GAP)
     now = time.time()
     _, rows = account_rows(board, now, SORTS[0], float("inf"))
     width = width or (os.get_terminal_size().columns if sys.stdout.isatty() else 200)
@@ -463,12 +498,15 @@ def live(every):
     """The full-screen view: redrawn every second, asked again every `every` seconds."""
     board = Board()
     wake = threading.Event()
+    asked = threading.Event()  # r was pressed
     stop = threading.Event()
 
     def refresher():
+        # Wakes each minute, and asks only about accounts that are due.
         while not stop.is_set():
-            board.refresh()
-            wake.wait(every)
+            board.refresh(min_age=MANUAL_GAP if asked.is_set() else every)
+            asked.clear()
+            wake.wait(60)
             wake.clear()
 
     threading.Thread(target=refresher, daemon=True).start()
@@ -491,9 +529,10 @@ def live(every):
                     for index, line in enumerate(lines[1:])]
             if board.busy:
                 status = paint(f"checking {len(board.busy)} account(s)…", BLUE)
-            elif board.refreshed_at:
-                status = paint(f"updated {local_time(board.refreshed_at, now)} · next in "
-                               f"{until(board.refreshed_at + every - now)}", FAINT)
+            elif board.last_check():
+                upcoming = board.next_check(every) or now
+                status = paint(f"checked {local_time(board.last_check(), now)} · next in "
+                               f"{until(max(60, upcoming - now))}", FAINT)
             else:
                 status = ""
             screen = [paint("claude-top", PURPLE, bold=True) + "  " + status, "",
@@ -514,7 +553,8 @@ def live(every):
             elif key == "down":
                 selected += 1
             elif key == "r":
-                said["message"] = ""
+                said["message"] = "asking again about accounts not asked in the last minute"
+                asked.set()
                 wake.set()
             elif key == "s":
                 sort = SORTS[(SORTS.index(sort) + 1) % len(SORTS)]
@@ -551,7 +591,7 @@ def use(entry):
 
 def main(argv):
     args = argv[1:]
-    every = 5
+    every = EVERY / 60
     if "--every" in args:
         at = args.index("--every")
         try:
