@@ -155,6 +155,17 @@ class AgentBrowserTest(unittest.TestCase):
         self.assertEqual(self.browser.cmd_install(), 0)
         self.assertEqual(self.runs, [], "already there")
 
+    def test_install_adds_cua_driver_too_when_it_is_installed(self):
+        self.which["cua-driver"] = "/opt/bin/cua-driver"
+        self.which["agy"] = "/bin/agy"
+        (self.home / ".claude.json").write_text("{}")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.browser.cmd_install(), 0)
+        added = [argv for argv, _ in self.runs if "add" in argv]
+        self.assertIn(["agy", "mcp", "add", "cua-driver", "/opt/bin/cua-driver", "mcp"], added)
+        self.assertIn(["claude", "mcp", "add", "--scope", "user", "cua-driver", "--", "/opt/bin/cua-driver", "mcp"], added)
+        self.assertEqual(len(added), 4, "the browser and the driver, for Antigravity and the one account")
+
     def test_install_does_nothing_without_claude(self):
         del self.which["claude"]
         (self.home / ".claude.json").write_text("{}")

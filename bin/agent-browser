@@ -6,7 +6,9 @@ takes clicks in its side panel. This browser has no such tie: it is a second
 Chrome with its own profile and a debugging port on this Mac only
 (127.0.0.1:9333), and every Claude Code account gets the same MCP server
 for it (chrome-devtools-mcp, Google's, as "agent-browser"); so does the
-Antigravity CLI (agy), when it is installed. So after
+Antigravity CLI (agy), when it is installed. `install` gives them Cua
+Driver's server as well when that is installed (cua-driver: apps on this Mac,
+driven in the background), since it too must be in every account. So after
 `claude-as use NAME` there is nothing to do, and several accounts can use it
 at once. It starts when a Claude session starts, without a window and
 without taking the keyboard, and stays running.
@@ -23,7 +25,7 @@ Usage:
   agent-browser start         start it in the background, if it is not running
   agent-browser stop          quit it
   agent-browser install       give every claude-as account, and Antigravity,
-                              the MCP server (fresh and claude-as add run this)
+                              the MCP servers (fresh and claude-as add run this)
   agent-browser mcp           what Claude Code runs: start the browser if
                               needed, then become the MCP server
 
@@ -146,35 +148,53 @@ def cmd_stop():
 
 # --- the MCP server, in every account ----------------------------------------------
 
-def registered(folder, accounts_tool):
+def servers():
+    """The MCP servers every account gets: this browser, and Cua Driver when it is installed."""
+    found = {SERVER: COMMAND}
+    driver = shutil.which("cua-driver")
+    if driver:
+        found["cua-driver"] = [driver, "mcp"]
+    return found
+
+
+def same(server, command):
+    return [(server or {}).get("command"), *((server or {}).get("args") or [])] == command
+
+
+def registered(folder, accounts_tool, name=SERVER, command=None):
     """True, False, or None for a folder Claude Code has not written its config to yet."""
     config = accounts_tool.config_file(folder)
     if not config.is_file():
         return None
-    server = (accounts_tool.load_json(config).get("mcpServers") or {}).get(SERVER) or {}
-    return [server.get("command"), *(server.get("args") or [])] == COMMAND
+    return same((accounts_tool.load_json(config).get("mcpServers") or {}).get(name), command or COMMAND)
 
 
 ANTIGRAVITY_SERVERS = HOME / ".gemini" / "config" / "mcp_config.json"
 
 
+def antigravity_servers():
+    try:
+        return json.loads(ANTIGRAVITY_SERVERS.read_text()).get("mcpServers") or {}
+    except (OSError, ValueError):
+        return {}
+
+
 def install_antigravity(quiet=False):
-    """Give the Antigravity CLI the server, through its own command; 1 if that failed."""
+    """Give the Antigravity CLI the servers, through its own command; 1 if that failed."""
     if not shutil.which("agy"):
         return 0
-    try:
-        server = (json.loads(ANTIGRAVITY_SERVERS.read_text()).get("mcpServers") or {}).get(SERVER) or {}
-    except (OSError, ValueError):
-        server = {}
-    if [server.get("command"), *(server.get("args") or [])] == COMMAND:
-        return 0
-    added = subprocess.run(["agy", "mcp", "add", SERVER, *COMMAND], capture_output=True, text=True)
-    if added.returncode:
-        say(f"agent-browser: could not add the MCP server to Antigravity: {(added.stderr or added.stdout).strip()}")
-        return 1
-    if not quiet:
-        print("Antigravity: added the agent-browser MCP server (new sessions have it)")
-    return 0
+    failed, have = 0, antigravity_servers()
+    for name, command in servers().items():
+        if same(have.get(name), command):
+            continue
+        added = subprocess.run(["agy", "mcp", "add", name, *command], capture_output=True, text=True)
+        if added.returncode:
+            failed = 1
+            say(f"agent-browser: could not add the {name} MCP server to Antigravity: "
+                f"{(added.stderr or added.stdout).strip()}")
+        elif not quiet:
+            print(f"Antigravity: added the {name} MCP server (new sessions have it)")
+    return failed
 
 
 def cmd_install(quiet=False):
@@ -183,19 +203,21 @@ def cmd_install(quiet=False):
     if not shutil.which("claude"):
         return failed
     for folder, names in accounts_tool.accounts().items():
-        if registered(folder, accounts_tool) is not False:
-            continue
-        env = accounts_tool.environment(folder)
-        # Claude Code keeps the file; its own command changes it.
-        subprocess.run(["claude", "mcp", "remove", "--scope", "user", SERVER], env=env, capture_output=True)
-        added = subprocess.run(["claude", "mcp", "add", "--scope", "user", SERVER, "--", *COMMAND],
-                               env=env, capture_output=True, text=True)
-        name = ", ".join(names) or accounts_tool.tilde(folder)
-        if added.returncode:
-            failed = 1
-            say(f"agent-browser: could not add the MCP server to {name}: {(added.stderr or added.stdout).strip()}")
-        elif not quiet:
-            print(f"{name}: added the agent-browser MCP server (new sessions have it)")
+        for server, command in servers().items():
+            if registered(folder, accounts_tool, server, command) is not False:
+                continue
+            env = accounts_tool.environment(folder)
+            # Claude Code keeps the file; its own command changes it.
+            subprocess.run(["claude", "mcp", "remove", "--scope", "user", server], env=env, capture_output=True)
+            added = subprocess.run(["claude", "mcp", "add", "--scope", "user", server, "--", *command],
+                                   env=env, capture_output=True, text=True)
+            name = ", ".join(names) or accounts_tool.tilde(folder)
+            if added.returncode:
+                failed = 1
+                say(f"agent-browser: could not add the {server} MCP server to {name}: "
+                    f"{(added.stderr or added.stdout).strip()}")
+            elif not quiet:
+                print(f"{name}: added the {server} MCP server (new sessions have it)")
     return failed
 
 
@@ -216,20 +238,17 @@ def cmd_status():
     else:
         print("not running (starts with the next Claude session, or: agent-browser start)")
     accounts_tool = load("claude_as_for_agent_browser", "claude-as")
-    have, lack = [], []
-    for folder, names in accounts_tool.accounts().items():
-        state = registered(folder, accounts_tool)
-        if state is not None:
-            (have if state else lack).append(", ".join(names) or accounts_tool.tilde(folder))
-    print("accounts with it: " + (", ".join(have) or "none"))
-    if lack:
-        print("accounts without it: " + ", ".join(lack) + "  (agent-browser install)")
-    if shutil.which("agy"):
-        try:
-            servers = json.loads(ANTIGRAVITY_SERVERS.read_text()).get("mcpServers") or {}
-        except (OSError, ValueError):
-            servers = {}
-        print("Antigravity: " + ("has it" if SERVER in servers else "does not have it  (agent-browser install)"))
+    for server, command in servers().items():
+        have, lack = [], []
+        for folder, names in accounts_tool.accounts().items():
+            state = registered(folder, accounts_tool, server, command)
+            if state is not None:
+                (have if state else lack).append(", ".join(names) or accounts_tool.tilde(folder))
+        if shutil.which("agy"):
+            (have if same(antigravity_servers().get(server), command) else lack).append("Antigravity")
+        print(f"{server} is in: " + (", ".join(have) or "no account"))
+        if lack:
+            print(f"{server} is missing from: " + ", ".join(lack) + "  (agent-browser install)")
     if not shutil.which("chrome-devtools-mcp"):
         print("chrome-devtools-mcp is not installed: npm install -g chrome-devtools-mcp")
     return 0

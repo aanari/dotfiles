@@ -280,6 +280,8 @@ Sign in (each once):
   - Claude: claude-as add (opens the browser once per account)
   - Agent browser (the Chrome Claude drives on any account): agent-browser open,
     then sign in there to the sites Claude should reach
+  - Cua Driver (agents driving apps on this Mac): cua-driver permissions grant,
+    and allow Accessibility and Screen Recording
   - Chrome: sign in, add the Claude extension and sign it in. To have claude.ai
     follow claude-as use, load claude-as's extension: chrome://extensions,
     Developer mode on, Load unpacked, ~/.dotfiles/config/chrome/claude-as

@@ -130,7 +130,6 @@ brew "macmon"       # Apple Silicon: P/E core clusters, GPU, power draw (no sudo
 brew "mole"         # clean up the Mac
 brew "tccutil"
 brew "mas"          # App Store apps, below
-brew "steipete/tap/peekaboo" # screenshots for agents
 brew "rjyo/moshi/moshi-hook"
 
 # iMessage in the terminal (reads ~/Library/Messages, so the terminal needs
@@ -210,6 +209,7 @@ npm "@openai/codex"
 npm "@unocss/language-server"
 npm "ccusage"
 npm "chrome-devtools-mcp" # drives bin/agent-browser's Chrome for Claude
+cask "cuadriver"          # computer use for agents: apps driven in the background (cua-driver mcp)
 npm "firebase-tools"
 npm "svgo"
 npm "vercel"

@@ -246,7 +246,12 @@ fresh_after_build() {
 	~/bin/claude-as sync
 	# Chrome's native host for the claude-as extension (config/chrome/claude-as).
 	~/bin/claude-as-chrome install
-	# The agent-browser MCP server in every account (bin/agent-browser).
+	# Cua Driver sends usage telemetry unless told not to: say so before its first run.
+	if [ ! -e ~/.cua-driver/config.json ]; then
+		mkdir -p ~/.cua-driver
+		printf '{\n  "telemetry_enabled": false\n}\n' > ~/.cua-driver/config.json
+	fi
+	# The agent-browser and cua-driver MCP servers in every account (bin/agent-browser).
 	~/bin/agent-browser install
 	~/bin/claude-settings-sync
 	~/bin/claude-settings-sync "${FRESH_LOCAL:-$HOME/.dotfiles}/config/antigravity/settings.json" \
