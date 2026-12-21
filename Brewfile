@@ -3,7 +3,10 @@
 # by hand: brew bundle --file ~/.dotfiles/Brewfile
 #
 # Not here on purpose:
-#   zinit (config/zshrc): bat, fd, fzf, delta, dust, just, tldr, zsh-completions
+#   zinit (config/zshrc): bat, fd, delta, dust, just, tldr, zsh-completions
+#   NoMachine: Homebrew's cask points at a download that no longer exists
+#     (stuck at 9.8.2 since July 2026), and one failed entry fails the whole
+#     bundle; bin/new-mac lists it to install by hand.
 #   rustup (bin/new-mac installs it): rust and cargo
 #   Apple (Xcode command line tools, macOS): git, curl, ssh. Apple's ssh works
 #     with the login keychain; Xcode's git ships the osxkeychain helper config.
@@ -38,6 +41,7 @@ brew "entr"
 brew "ripgrep"      # Better grep
 brew "btop"         # Better top: every core, memory, Apple GPU, processes
 brew "zoxide"       # Better cd
+brew "fzf"          # fuzzy finder: Tab completion (fzf-tab) and Ctrl-R need it
 brew "eza"          # Better ls
 
 # Shell and terminal
@@ -164,7 +168,6 @@ cask "onedrive"
 cask "backblaze"
 
 # Apps: remote access
-cask "nomachine"
 cask "teamviewer"
 
 # Apps: Mac utilities

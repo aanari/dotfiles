@@ -283,7 +283,10 @@ zstyle ':fzf-tab:*' switch-group ',' '.'
 
 
 # dircolors
-test -r ~/.dir_colors && eval $(dircolors ~/.dir_colors)
+# Homebrew's coreutils names it gdircolors; a Mac with no dircolors link has only that.
+if [[ -r ~/.dir_colors ]] && (( $+commands[dircolors] + $+commands[gdircolors] )); then
+  eval $(${commands[dircolors]:-$commands[gdircolors]} ~/.dir_colors)
+fi
 
 # Load interactive shell helpers.
 for shell_file in alias editor filters functions; do

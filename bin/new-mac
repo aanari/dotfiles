@@ -306,6 +306,7 @@ Bring over from your other Mac:
 Install by hand (no Homebrew or App Store install):
   - Antigravity CLI: https://antigravity.google/docs/install, then agy login and
     agent-browser install (gives it the agent browser and Cua Driver too)
+  - NoMachine: https://www.nomachine.com/download (Homebrew's copy is out of date)
   - Muse and Firefoo
   - avm, if you need it: cargo install --git https://github.com/coral-xyz/anchor avm
 PragmataPro comes from the private dotfiles, already in place.
