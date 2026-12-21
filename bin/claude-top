@@ -1,0 +1,575 @@
+#!/usr/bin/env python3
+"""claude-top: the usage limits of every claude-as account, like htop.
+
+One row per account (the ones `claude-as` lists): its plan, the rolling
+5-hour limit, the weekly limit, any weekly limit of one model (such as
+Fable), and when each resets, in local time. Bars use the status line's
+colours: green while use keeps pace with the time gone in the window, yellow
+when at that rate it would run out about as the window ends, red when sooner
+or past 90%. The tick in a bar marks where an even pace would be by now.
+
+It asks the usage endpoint Claude Code's /usage asks, with each account's
+saved sign-in, every 5 minutes. A sign-in that has expired (the account has
+not been used for a few hours) is renewed by Claude Code itself, by running
+`claude -p /usage --no-session-persistence` as that account: no model call,
+no session saved. This script never writes a sign-in.
+
+Keys: up/down or j/k pick an account; Enter makes it the account plain
+`claude` uses everywhere (claude-as use); r refreshes now; s changes the
+order (as listed, most weekly room first, soonest weekly reset first); q quits.
+
+Usage:
+  claude-top              the live view
+  claude-top --print      print the table once and exit (also what happens
+                          when the output is not a terminal)
+  claude-top --every MIN  minutes between refreshes (default 5)
+
+Last results are kept, without sign-ins, in ~/.cache/claude-top/usage.json,
+so the view opens with them (dimmed) while it asks again.
+"""
+
+import concurrent.futures
+import datetime
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import select
+import signal
+import subprocess
+import sys
+import tempfile
+import termios
+import threading
+import time
+import tty
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parent
+
+
+def load(name, filename):
+    loader = importlib.machinery.SourceFileLoader(name, str(BIN / filename))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+accounts_tool = load("claude_as", "claude-as")
+look = load("claude_statusline", "claude-statusline")
+paint, bar, until = look.paint, look.bar, look.until
+TEXT, DIM, FAINT, PURPLE = look.TEXT, look.DIM, look.FAINT, look.PURPLE
+GREEN, YELLOW, RED, BLUE = look.GREEN, look.YELLOW, look.RED, look.BLUE
+
+HOME = Path.home()
+CACHE = HOME / ".cache" / "claude-top" / "usage.json"
+USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+WINDOWS = {"five_hour": 5 * 3600, "seven_day": 7 * 86400}
+SORTS = ("as listed", "most room", "soonest reset")
+# Lower numbers stay longest when the table is too wide.
+# Plain output (not a terminal) shows numbers without bars.
+PLAIN = False
+KEEP = {"name": 0, "week": 1, "resets": 2, "5h": 3, "models": 4, "plan": 5, "email": 6}
+
+
+class Expired(Exception):
+    pass
+
+
+# --- what an account's sign-in and the endpoint say ---------------------------
+
+def read_credentials(folder):
+    """The folder's saved claude.ai sign-in, as Claude Code keeps it; None if none."""
+    found = subprocess.run(["security", "find-generic-password", "-a", accounts_tool.USER,
+                            "-s", accounts_tool.slot(folder), "-w"], capture_output=True, text=True)
+    if found.returncode:
+        return None
+    try:
+        return json.loads(found.stdout).get("claudeAiOauth") or None
+    except ValueError:
+        return None
+
+
+def renew(folder):
+    """Have Claude Code renew the folder's sign-in. /usage answers without the model."""
+    try:
+        subprocess.run(["claude", "-p", "/usage", "--no-session-persistence"],
+                       env=accounts_tool.environment(folder), cwd=tempfile.gettempdir(),
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def fetch_usage(token):
+    request = urllib.request.Request(USAGE_URL, headers={
+        "Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20",
+        "Accept": "application/json", "User-Agent": "claude-top"})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.load(response)
+
+
+def epoch(text):
+    try:
+        return datetime.datetime.fromisoformat(str(text).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def plan_of(creds):
+    tier = str(creds.get("rateLimitTier") or "").lower()
+    found = re.search(r"max_(\d+)x", tier)
+    if found:
+        return f"Max {found.group(1)}x"
+    return str(creds.get("subscriptionType") or "").title()
+
+
+def display_name(scope, fallback):
+    for key in ("model", "surface"):
+        part = scope.get(key)
+        if isinstance(part, dict) and part.get("display_name"):
+            return part["display_name"]
+        if isinstance(part, str) and part:
+            return part
+    return fallback
+
+
+def windows(body):
+    """The endpoint's answer, reduced to what the table shows."""
+    out = {}
+    kinds = {"session": "five_hour", "weekly_all": "seven_day"}
+    models = []
+    for item in body.get("limits") or []:
+        if not isinstance(item, dict):
+            continue
+        # The rounded figure is the one /usage shows.
+        percent = item.get("percent", item.get("percent_precise"))
+        if percent is None:
+            continue
+        entry = {"percent": float(percent), "resets_at": epoch(item.get("resets_at"))}
+        if item.get("kind") in kinds:
+            out.setdefault(kinds[item["kind"]], entry)
+        elif item.get("kind") == "weekly_scoped":
+            scope = item.get("scope") or {}
+            name = display_name(scope, item.get("scope_key") or "one model")
+            models.append({**entry, "name": name, "active": bool(item.get("is_active"))})
+    for key in WINDOWS:
+        window = body.get(key)
+        if isinstance(window, dict) and window.get("utilization") is not None:
+            out[key] = {"percent": float(window["utilization"]),
+                        "resets_at": epoch(window.get("resets_at"))}
+    if not models:
+        for key, name in (("seven_day_opus", "Opus"), ("seven_day_sonnet", "Sonnet")):
+            window = body.get(key)
+            if isinstance(window, dict) and window.get("utilization") is not None:
+                models.append({"name": name, "percent": float(window["utilization"]),
+                               "resets_at": epoch(window.get("resets_at")), "active": False})
+    out["models"] = models
+    extra = body.get("extra_usage") or {}
+    if isinstance(extra, dict) and extra.get("is_enabled"):
+        out["extra"] = {"used": extra.get("used_credits"), "limit": extra.get("monthly_limit"),
+                        "percent": extra.get("utilization")}
+    return out
+
+
+def usable(creds, now):
+    return bool(creds and creds.get("accessToken")) and (creds.get("expiresAt") or 0) / 1000 > now + 60
+
+
+def check(folder, now=None):
+    """Ask once about one account: {plan, usage, fetched} or {plan, problem}."""
+    now = time.time() if now is None else now
+    creds = read_credentials(folder)
+    if creds is None:
+        return {"problem": "not signed in"}
+    renewed = False
+    if not usable(creds, now):
+        renew(folder)
+        renewed = True
+        creds = read_credentials(folder) or {}
+        if not usable(creds, time.time()):
+            return {"plan": plan_of(creds), "problem": "sign-in expired"}
+    try:
+        try:
+            body = fetch_usage(creds["accessToken"])
+        except urllib.error.HTTPError as error:
+            if error.code != 401 or renewed:
+                raise
+            renew(folder)
+            creds = read_credentials(folder) or {}
+            if not usable(creds, time.time()):
+                raise Expired() from error
+            body = fetch_usage(creds["accessToken"])
+    except Expired:
+        return {"plan": plan_of(creds), "problem": "sign-in expired"}
+    except urllib.error.HTTPError as error:
+        problem = {401: "sign-in expired", 429: "asked too often; trying later"}.get(error.code,
+                                                                                 f"HTTP {error.code}")
+        return {"plan": plan_of(creds), "problem": problem}
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        reason = getattr(error, "reason", None) or error
+        return {"plan": plan_of(creds), "problem": f"offline ({reason})"}
+    if not isinstance(body, dict):
+        return {"plan": plan_of(creds), "problem": "unexpected answer"}
+    return {"plan": plan_of(creds), "usage": windows(body), "fetched": time.time()}
+
+
+# --- the accounts and what is known about them --------------------------------
+
+class Board:
+    """Every account's last answer, shared between the refresher and the screen."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.rows = {}
+        self.busy = set()
+        self.refreshed_at = None
+        try:
+            saved = json.loads(CACHE.read_text())
+        except (OSError, ValueError):
+            saved = {}
+        for key, row in saved.items() if isinstance(saved, dict) else ():
+            if isinstance(row, dict):
+                self.rows[key] = {k: row[k] for k in ("plan", "usage", "fetched") if k in row}
+
+    def accounts(self):
+        """[(folder, names, email)] in claude-as order, ~/.claude first."""
+        found = []
+        for folder, names in accounts_tool.accounts().items():
+            email = accounts_tool.label(folder).get("emailAddress", "")
+            if names or email:
+                found.append((folder, names, email))
+        return found
+
+    def take(self, folder, answer):
+        key = str(folder)
+        with self.lock:
+            row = dict(self.rows.get(key) or {})
+            row.pop("problem", None)
+            row.update(answer)
+            self.rows[key] = row
+
+    def save(self):
+        with self.lock:
+            kept = {k: {f: v for f, v in row.items() if f in ("plan", "usage", "fetched")}
+                    for k, row in self.rows.items()}
+        try:
+            CACHE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = CACHE.with_name(f".{CACHE.name}.{os.getpid()}")
+            tmp.write_text(json.dumps(kept))
+            os.replace(tmp, CACHE)
+        except OSError:
+            pass
+
+    def refresh(self, wanted=None):
+        folders = [folder for folder, _, _ in self.accounts()]
+        folders = [f for f in folders if wanted is None or f in wanted]
+        with self.lock:
+            self.busy.update(str(f) for f in folders)
+
+        def one(folder):
+            try:
+                self.take(folder, check(folder))
+            except Exception as error:  # one account's trouble must not stop the rest
+                self.take(folder, {"problem": f"error: {error}"})
+            finally:
+                with self.lock:
+                    self.busy.discard(str(folder))
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(folders))) as pool:
+            list(pool.map(one, folders))
+        self.refreshed_at = time.time()
+        self.save()
+
+
+# --- the table ------------------------------------------------------------------
+
+def local_time(stamp, now):
+    moment = time.localtime(stamp)
+    hour = moment.tm_hour % 12 or 12
+    clock = f"{hour}{'' if moment.tm_min == 0 else f':{moment.tm_min:02d}'}{'am' if moment.tm_hour < 12 else 'pm'}"
+    if stamp - now < 86400 and moment.tm_yday == time.localtime(now).tm_yday:
+        return clock
+    return time.strftime("%a ", moment) + clock
+
+
+def severity(window, span, now):
+    left = (window.get("resets_at") or now) - now
+    elapsed = max(0.0, min(1.0, 1 - left / span))
+    return look.severity(window["percent"], elapsed), elapsed
+
+
+def limit_cell(window, span, cells, now, stale):
+    if not window or (window.get("resets_at") or 0) <= now:
+        # A window that has reset since the last answer starts again at nothing.
+        window = {"percent": 0.0, "resets_at": None} if window else None
+    if not window:
+        return paint("-", FAINT)
+    if window.get("resets_at") is None:
+        return paint("  0%", FAINT) if PLAIN else bar(0, cells, FAINT) + " " + paint("  0%", FAINT)
+    color, elapsed = severity(window, span, now)
+    color = FAINT if stale else color
+    text = paint(f"{window['percent']:3.0f}%", color)
+    if not PLAIN:
+        text = bar(window["percent"], cells, color, tick=elapsed) + " " + text
+    if span == WINDOWS["five_hour"]:
+        text += " " + paint(until(window["resets_at"] - now).rjust(5), FAINT)
+    return text
+
+
+def models_cell(usage, now, stale):
+    parts = []
+    for model in usage.get("models") or []:
+        if (model.get("resets_at") or 0) <= now:
+            continue
+        percent = model["percent"]
+        color = FAINT if stale else RED if percent >= 90 or model.get("active") else YELLOW if percent >= 70 else DIM
+        parts.append(paint(f"{model['name']} {percent:.0f}%", color))
+    extra = usage.get("extra")
+    if extra:
+        used, limit = extra.get("used"), extra.get("limit")
+        if used is not None and limit:
+            parts.append(paint(f"extra {used}/{limit}", DIM))
+        else:
+            parts.append(paint("extra on", DIM))
+    return paint(" · ", FAINT).join(parts)
+
+
+def row_cells(folder, names, email, row, now, stale_after, current, busy):
+    name = names[0] if names else accounts_tool.tilde(folder)
+    usage = row.get("usage")
+    stale = bool(row.get("problem")) or not row.get("fetched") or now - row["fetched"] > stale_after
+    cells = {
+        "mark": paint("●", PURPLE) if current else " ",
+        "name": paint(name, PURPLE if current else TEXT, bold=True),
+        "email": paint(email or "-", DIM),
+        "plan": paint(row.get("plan") or "", DIM),
+    }
+    if usage:
+        week = usage.get("seven_day")
+        cells["5h"] = limit_cell(usage.get("five_hour"), WINDOWS["five_hour"], 5, now, stale)
+        cells["week"] = limit_cell(week, WINDOWS["seven_day"], 16, now, stale)
+        if week and (week.get("resets_at") or 0) > now:
+            cells["resets"] = (paint(local_time(week["resets_at"], now), TEXT) + " "
+                               + paint(f"in {until(week['resets_at'] - now)}", FAINT))
+        else:
+            cells["resets"] = paint("-", FAINT)
+        cells["models"] = models_cell(usage, now, stale)
+    else:
+        for key in ("5h", "week", "resets", "models"):
+            cells[key] = ""
+    note = row.get("problem")
+    if busy:
+        note = "checking…" if not usage else note
+    if note:
+        fix = ""
+        if note in ("not signed in", "sign-in expired") and names:
+            fix = f": claude-as login {names[0]}"
+        text = paint(note + fix, RED if note in ("not signed in", "sign-in expired") else FAINT)
+        cells["models"] = (cells["models"] + "  " + text) if cells.get("models") else text
+    return cells
+
+
+HEADERS = {"mark": "", "name": "ACCOUNT", "email": "EMAIL", "plan": "PLAN", "5h": "5 HOURS",
+           "week": "THIS WEEK", "resets": "WEEK RESETS", "models": "PER-MODEL WEEK · NOTES"}
+ORDER = ["mark", "name", "email", "plan", "5h", "week", "resets", "models"]
+
+
+def table(rows, width):
+    """Lines for the rows ({column: text}), dropping columns until they fit."""
+    columns = list(ORDER)
+    while True:
+        widths = {c: max([look.width_of(HEADERS[c])] + [look.width_of(r.get(c, "")) for r in rows])
+                  for c in columns}
+        total = sum(widths.values()) + 2 * (len(columns) - 1)
+        if total <= width or len(columns) <= 3:
+            break
+        columns.remove(max((c for c in columns if c in KEEP), key=KEEP.get))
+    lines = ["  ".join(paint(HEADERS[c].ljust(widths[c]), DIM, bold=True) for c in columns).rstrip()]
+    for r in rows:
+        cells = []
+        for c in columns:
+            text = r.get(c, "")
+            cells.append(text + " " * (widths[c] - look.width_of(text)))
+        lines.append("  ".join(cells).rstrip())
+    return lines
+
+
+def ordered(entries, board, sort, now):
+    if sort == "most room":
+        def room(entry):
+            week = (board.rows.get(str(entry[0])) or {}).get("usage", {}).get("seven_day")
+            if not week:
+                return 1000
+            return 0 if (week.get("resets_at") or 0) <= now else week["percent"]
+        return sorted(entries, key=room)
+    if sort == "soonest reset":
+        def reset(entry):
+            week = (board.rows.get(str(entry[0])) or {}).get("usage", {}).get("seven_day")
+            return (week or {}).get("resets_at") or float("inf")
+        return sorted(entries, key=reset)
+    return entries
+
+
+def account_rows(board, now, sort, stale_after):
+    current = accounts_tool.global_folder()
+    entries = ordered(board.accounts(), board, sort, now)
+    rows = []
+    with board.lock:
+        for folder, names, email in entries:
+            row = board.rows.get(str(folder)) or {}
+            rows.append(row_cells(folder, names, email, row, now, stale_after,
+                                  folder == current, str(folder) in board.busy))
+    return entries, rows
+
+
+# --- printing once, and the live view -------------------------------------------
+
+def print_once(width=None):
+    global PLAIN
+    PLAIN = not sys.stdout.isatty()
+    board = Board()
+    board.refresh()
+    now = time.time()
+    _, rows = account_rows(board, now, SORTS[0], float("inf"))
+    width = width or (os.get_terminal_size().columns if sys.stdout.isatty() else 200)
+    for line in table(rows, width):
+        print(line if sys.stdout.isatty() else look.ANSI.sub("", line))
+    return 0
+
+
+def read_key(fd):
+    data = os.read(fd, 8)
+    if data.startswith(b"\x1b[A") or data == b"k":
+        return "up"
+    if data.startswith(b"\x1b[B") or data == b"j":
+        return "down"
+    if data in (b"\r", b"\n"):
+        return "enter"
+    if data in (b"q", b"Q", b"\x1b"):
+        return "quit"
+    return data.decode(errors="ignore")
+
+
+def footer(sort, message):
+    keys = [("Enter", "use"), ("r", "refresh"), ("s", f"order: {sort}"), ("q", "quit")]
+    text = "  ".join(look.bg(look.TRACK) + paint(k, TEXT, bold=True) + " " + paint(v, DIM) for k, v in keys)
+    return text + ("   " + paint(message, BLUE) if message else "")
+
+
+def live(every):
+    """The full-screen view: redrawn every second, asked again every `every` seconds."""
+    board = Board()
+    wake = threading.Event()
+    stop = threading.Event()
+
+    def refresher():
+        while not stop.is_set():
+            board.refresh()
+            wake.wait(every)
+            wake.clear()
+
+    threading.Thread(target=refresher, daemon=True).start()
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+    selected, sort = 0, SORTS[0]
+    said = {"message": ""}  # the footer's message; a switch writes it from its own thread
+    signal.signal(signal.SIGWINCH, lambda *_: None)  # wakes select, so a resize redraws at once
+    out = sys.stdout
+    try:
+        tty.setcbreak(fd)
+        out.write("\033[?1049h\033[?25l")
+        while True:
+            now = time.time()
+            size = os.get_terminal_size()
+            entries, rows = account_rows(board, now, sort, 2 * every + 60)
+            selected = max(0, min(selected, len(rows) - 1))
+            lines = table(rows, size.columns - 2)
+            body = [(paint("›", BLUE, bold=True) if index == selected else " ") + " " + line
+                    for index, line in enumerate(lines[1:])]
+            if board.busy:
+                status = paint(f"checking {len(board.busy)} account(s)…", BLUE)
+            elif board.refreshed_at:
+                status = paint(f"updated {local_time(board.refreshed_at, now)} · next in "
+                               f"{until(board.refreshed_at + every - now)}", FAINT)
+            else:
+                status = ""
+            screen = [paint("claude-top", PURPLE, bold=True) + "  " + status, "",
+                      "  " + lines[0], *body, "", footer(sort, said["message"])]
+            out.write("\033[H" + "".join(l + "\033[K\r\n" for l in screen[: size.lines - 1]) + "\033[J")
+            out.flush()
+            try:
+                ready, _, _ = select.select([fd], [], [], 1.0)
+            except InterruptedError:
+                continue
+            if not ready:
+                continue
+            key = read_key(fd)
+            if key == "quit":
+                return 0
+            if key == "up":
+                selected -= 1
+            elif key == "down":
+                selected += 1
+            elif key == "r":
+                said["message"] = ""
+                wake.set()
+            elif key == "s":
+                sort = SORTS[(SORTS.index(sort) + 1) % len(SORTS)]
+            elif key == "enter" and entries:
+                entry = entries[selected]
+                said["message"] = f"switching to {entry[1][0] if entry[1] else 'it'}…"
+
+                def switch(entry=entry):
+                    said["message"] = use(entry)
+
+                threading.Thread(target=switch, daemon=True).start()
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        stop.set()
+        wake.set()
+        out.write("\033[?25h\033[?1049l")
+        out.flush()
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+
+
+def use(entry):
+    """Make an account the one plain claude uses; what to say about it."""
+    _, names, _ = entry
+    if not names:
+        return "give it a name first: claude-as add NAME EMAIL"
+    done = subprocess.run([str(BIN / "claude-as"), "use", names[0]], capture_output=True, text=True)
+    lines = (done.stdout + done.stderr).strip().splitlines()
+    if done.returncode and lines:
+        return lines[-1]
+    chrome = [line for line in lines if line.startswith("Chrome: ")]
+    return f"plain claude is now {names[0]} everywhere" + (" · " + chrome[0] if chrome else "")
+
+
+def main(argv):
+    args = argv[1:]
+    every = 5
+    if "--every" in args:
+        at = args.index("--every")
+        try:
+            every = float(args[at + 1])
+        except (IndexError, ValueError):
+            print("claude-top: --every takes a number of minutes", file=sys.stderr)
+            return 2
+        del args[at:at + 2]
+    if args and args[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    if args == ["--print"] or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return print_once()
+    if args:
+        print(f"claude-top: unknown option {args[0]} (see claude-top --help)", file=sys.stderr)
+        return 2
+    return live(max(1.0, every) * 60)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
