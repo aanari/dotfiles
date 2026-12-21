@@ -283,19 +283,6 @@ class ClaudeAsTest(unittest.TestCase):
         self.run_tool("login", "work")
         self.assertEqual(len([run for run in self.calls(mcp=True) if run["argv"][1] == "add"]), 2, "not again")
 
-    def test_use_says_what_chrome_does_once_its_extension_is_loaded(self):
-        folder = self.add_folder("work", "me@work.example")
-        data = json.loads((folder / ".claude.json").read_text())
-        data["oauthAccount"]["organizationUuid"] = "org-work"
-        self.write_json(folder / ".claude.json", data)
-        self.assertNotIn("Chrome", self.run_tool("use", "work").stdout)  # not set up: says nothing
-        hosts = self.home / "Library" / "Application Support" / "Google" / "Chrome" / "NativeMessagingHosts"
-        self.write_json(hosts / "com.dotfiles.claude_as.json", {})
-        self.write_json(self.home / ".cache" / "claude-as" / "chrome.json", {"extension": "1.0", "pid": None})
-        result = self.run_tool("use", "work")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Chrome: switches to work when it next opens", result.stdout)
-
     def test_use_warns_about_an_account_that_is_not_signed_in(self):
         self.add_folder("spare", "me@spare.example", signed_in=False)
         result = self.run_tool("use", "spare")

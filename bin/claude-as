@@ -38,10 +38,8 @@ the shell hook _claude_as_follow (shell/functions) sets CLAUDE_CONFIG_DIR from
 it as each prompt is drawn, so open panes follow at their next prompt. A pane
 or project pinned with `env NAME`, which sets CLAUDE_AS, keeps its own account.
 Sessions already running keep theirs: Claude Code cannot switch a live one.
-Chrome follows `use` too, once its extension is loaded (bin/claude-as-chrome):
-claude.ai there moves to the same account. Browser use does not depend on
-that: every account gets the agent-browser MCP server (bin/agent-browser), a
-Chrome of its own that any account drives.
+Browser and computer use need no switching: every account gets the same MCP
+servers for them (bin/agent-browser), which belong to no account.
 
 Usage:
   claude-as                     list accounts (* marks this shell's)
@@ -63,8 +61,6 @@ Usage:
 """
 
 import filecmp
-import importlib.machinery
-import importlib.util
 import hashlib
 import json
 import os
@@ -481,26 +477,11 @@ def cmd_use(name=None):
     email = label(folder).get("emailAddress", "")
     print(f"plain claude is now {name} ({email or 'no account yet'}) everywhere: new panes now, "
           "open ones at their next prompt. Running sessions and pinned panes keep theirs.")
-    chrome = chrome_follow(folder)
-    if chrome:
-        print(chrome)
     state = status(folder)
     if state != "signed in":
         print(f"{name}: {state}. Fix: claude-as login {name}", file=sys.stderr)
         return 1
     return 0
-
-
-def chrome_follow(folder):
-    """What Chrome did about the switch (bin/claude-as-chrome); None if it is not set up."""
-    try:
-        loader = importlib.machinery.SourceFileLoader(
-            "claude_as_chrome", str(Path(__file__).resolve().parent / "claude-as-chrome"))
-        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-        loader.exec_module(module)
-        return module.follow(folder)
-    except Exception as error:  # Chrome's trouble must never stop a switch
-        return f"Chrome: did not follow ({error})"
 
 
 def cmd_sync():

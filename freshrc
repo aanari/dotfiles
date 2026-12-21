@@ -244,8 +244,6 @@ fresh_after_build() {
 	# claude-as goes first: it folds settings an account folder saved on its
 	# own back into ~/.claude/settings.json, which the tracked file then wins.
 	~/bin/claude-as sync
-	# Chrome's native host for the claude-as extension (config/chrome/claude-as).
-	~/bin/claude-as-chrome install
 	# Cua Driver sends usage telemetry unless told not to: say so before its first run.
 	if [ ! -e ~/.cua-driver/config.json ]; then
 		mkdir -p ~/.cua-driver

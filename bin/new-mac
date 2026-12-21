@@ -282,9 +282,8 @@ Sign in (each once):
     then sign in there to the sites Claude should reach
   - Cua Driver (agents driving apps on this Mac): cua-driver permissions grant,
     and allow Accessibility and Screen Recording
-  - Chrome: sign in, add the Claude extension and sign it in. To have claude.ai
-    follow claude-as use, load claude-as's extension: chrome://extensions,
-    Developer mode on, Load unpacked, ~/.dotfiles/config/chrome/claude-as
+  - Chrome: sign in. The Claude extension is optional: it works only with the
+    one Claude account it is signed in to; agents use the agent browser
   - Codex: codex login
   - Google Cloud: gcloud auth login (Alpha's cloud-sql-proxy uses it)
   - AWS: aws configure (or aws configure sso)
@@ -305,7 +304,8 @@ Bring over from your other Mac:
   - Shell history: scp OTHER-MAC:.zsh_history ~/ (needs Remote Login on that Mac)
   - Claude memories and app settings come with the private dotfiles
 Install by hand (no Homebrew or App Store install):
-  - Antigravity CLI: https://antigravity.google/docs/install, then agy login
+  - Antigravity CLI: https://antigravity.google/docs/install, then agy login and
+    agent-browser install (gives it the agent browser and Cua Driver too)
   - Muse and Firefoo
   - avm, if you need it: cargo install --git https://github.com/coral-xyz/anchor avm
 PragmataPro comes from the private dotfiles, already in place.
