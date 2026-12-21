@@ -25,6 +25,10 @@ font-family = ""
 font-family = "PragmataPro Mono Liga"
 font-family = "Apple Color Emoji"
 font-family = "azuki_font"
+# Last resort, a font every Mac has: with none of the above found (a new Mac
+# before its fonts are registered), Ghostty fails with "The terminal failed
+# to initialize" instead of opening.
+font-family = "Menlo"
 window-title-font-family = "PragmataPro Mono Liga"
 font-size = 17
 font-thicken = false

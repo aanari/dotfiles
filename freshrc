@@ -240,6 +240,9 @@ fresh_after_build() {
 	~/bin/private-dotfiles
 	launchctl print "gui/$(id -u)/io.anari.private-dotfiles" >/dev/null 2>&1 ||
 		launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/io.anari.private-dotfiles.plist
+	# macOS does not always notice fonts a script copied in (PragmataPro, from
+	# the private dotfiles), and Ghostty cannot start without its font.
+	~/bin/register-fonts --if-changed
 	# Tracked settings into files their apps rewrite themselves; see each script.
 	# claude-as goes first: it folds settings an account folder saved on its
 	# own back into ~/.claude/settings.json, which the tracked file then wins.

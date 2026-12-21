@@ -1,0 +1,58 @@
+#!/bin/bash
+# register-fonts: tell macOS about the fonts in ~/Library/Fonts.
+#
+# A font file that a script copies into ~/Library/Fonts is not always picked up:
+# on a Mac mini with macOS 27 the private dotfiles put PragmataPro there and no
+# app could find it (Ghostty then fails with "The terminal failed to
+# initialize": its config names no other font). Font Book registers what it
+# installs; this does the same for every font file in the folder, for this
+# user, and it stays registered across restarts. Fonts macOS already knows are
+# left alone.
+#
+#   register-fonts                register what is not registered, and say so
+#   register-fonts --if-changed   the same, but only when the folder's fonts
+#                                 changed since the last run (fresh runs this:
+#                                 it costs nothing when nothing changed)
+#
+# It needs swift, which the Xcode command line tools bring.
+
+set -u
+FONTS="$HOME/Library/Fonts"
+STAMP="$HOME/.cache/register-fonts/stamp"
+
+[ -d "$FONTS" ] || exit 0
+now=$(cd "$FONTS" && /usr/bin/stat -f '%N %z %m' ./*.ttf ./*.otf ./*.ttc 2>/dev/null | sort)
+[ -n "$now" ] || exit 0
+if [ "${1:-}" = --if-changed ] && [ -f "$STAMP" ] && [ "$now" = "$(cat "$STAMP")" ]; then
+	exit 0
+fi
+if ! command -v swift >/dev/null; then
+	echo "register-fonts: swift is missing (xcode-select --install), so fonts were not registered" >&2
+	exit 1
+fi
+
+program=$(mktemp -t register-fonts) || exit 1
+trap 'rm -f "$program" "$program.swift"' EXIT
+mv "$program" "$program.swift" && cat > "$program.swift" <<'SWIFT'
+import CoreText
+import Foundation
+
+let folder = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Fonts")
+let files = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+    .filter { ["ttf", "otf", "ttc"].contains($0.pathExtension.lowercased()) }
+    .sorted { $0.lastPathComponent < $1.lastPathComponent }
+var failed = false
+for file in files where CTFontManagerGetScopeForURL(file as CFURL) == .none {
+    var error: Unmanaged<CFError>?
+    if CTFontManagerRegisterFontsForURL(file as CFURL, .persistent, &error) {
+        print("registered \(file.lastPathComponent)")
+    } else {
+        failed = true
+        let why = error.map { "\($0.takeRetainedValue())" } ?? "no reason given"
+        FileHandle.standardError.write("register-fonts: \(file.lastPathComponent): \(why)\n".data(using: .utf8)!)
+    }
+}
+exit(failed ? 1 : 0)
+SWIFT
+swift "$program.swift" || exit 1
+mkdir -p "$(dirname "$STAMP")" && printf '%s\n' "$now" > "$STAMP"
