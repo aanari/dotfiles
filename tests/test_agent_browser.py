@@ -139,6 +139,22 @@ class AgentBrowserTest(unittest.TestCase):
         self.assertEqual(self.runs[1][0], ["claude", "mcp", "add", "--scope", "user", "agent-browser", "--", *command])
         self.assertIn("work: added the agent-browser MCP server", out.getvalue())
 
+    def test_install_gives_antigravity_the_server_once(self):
+        self.which["agy"] = "/bin/agy"
+        del self.which["claude"]
+        command = [str(self.home / "bin" / "agent-browser"), "mcp"]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.browser.cmd_install(), 0)
+        self.assertEqual([argv for argv, _ in self.runs], [["agy", "mcp", "add", "agent-browser", *command]])
+        self.assertIn("Antigravity: added", out.getvalue())
+        servers = self.home / ".gemini" / "config" / "mcp_config.json"
+        servers.parent.mkdir(parents=True)
+        servers.write_text(json.dumps({"mcpServers": {"agent-browser": {"command": command[0], "args": command[1:]}}}))
+        self.runs.clear()
+        self.assertEqual(self.browser.cmd_install(), 0)
+        self.assertEqual(self.runs, [], "already there")
+
     def test_install_does_nothing_without_claude(self):
         del self.which["claude"]
         (self.home / ".claude.json").write_text("{}")
