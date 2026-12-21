@@ -195,7 +195,6 @@ mas "DevCleaner", id: 1388020431
 mas "Gifski", id: 1351639930
 mas "iStat Menus", id: 6499559693
 mas "Keka", id: 470158793
-mas "Keynote", id: 409183694
 mas "Kindle", id: 302584613
 mas "Microsoft Excel", id: 462058435
 mas "PCalc", id: 403504866
