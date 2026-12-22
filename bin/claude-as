@@ -92,6 +92,7 @@ SESSION_PREFIXES = ("CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE
 COMMANDS = {"add", "login", "env", "sync", "list", "help", "use"}
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*\Z")
 USER = pwd.getpwuid(os.getuid()).pw_name
+KEYCHAIN_CHECK = "claude-as keychain check"
 
 
 class Error(Exception):
@@ -319,12 +320,40 @@ def seed(folder):
         out.write("\n")
 
 
+def keychain_takes_writes():
+    added = subprocess.run(["security", "add-generic-password", "-U", "-a", USER, "-s", KEYCHAIN_CHECK, "-w", "x"],
+                           capture_output=True)
+    subprocess.run(["security", "delete-generic-password", "-a", USER, "-s", KEYCHAIN_CHECK], capture_output=True)
+    return added.returncode == 0
+
+
+def ready_keychain():
+    """Make sure a sign-in can be saved before asking for one.
+
+    Claude Code keeps a sign-in in the login keychain, and claude-as reads it
+    there. An SSH session cannot write to that keychain until it is unlocked;
+    Claude Code would then leave the sign-in in a file, and the account would
+    still read "not signed in".
+    """
+    if keychain_takes_writes():
+        return
+    if sys.stdin.isatty():
+        print("This session cannot write to the login keychain, where sign-ins are kept (usual over SSH).\n"
+              "Unlocking it for this session: enter this Mac's login password.")
+        subprocess.run(["security", "unlock-keychain", str(HOME / "Library" / "Keychains" / "login.keychain-db")])
+        if keychain_takes_writes():
+            return
+    raise Error("the login keychain refuses writes here, so a sign-in could not be saved. Run this in a terminal "
+                "on the Mac's own screen, or over SSH with a terminal (ssh -t), where it asks for the Mac's password")
+
+
 def report(lines, stream=sys.stdout):
     for line in lines:
         print(line, file=stream)
 
 
 def login(name, folder, email):
+    ready_keychain()
     print(f"Signing {name} in as {email} ({tilde(folder)}). Approve it in the browser; "
           "if that browser is signed in to another Claude account, open the link in a private window.")
     subprocess.run(["claude", "auth", "login", "--email", email], env=environment(folder))

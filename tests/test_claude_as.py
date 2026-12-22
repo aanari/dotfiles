@@ -31,6 +31,9 @@ if args[:1] == ["find-generic-password"] and "-s" in args:
     if "-w" in args:
         print(items[service])
     sys.exit(0)
+if args[:1] in (["add-generic-password"], ["delete-generic-password"]):
+    # The write check claude-as makes before a sign-in; refused as over SSH when locked.
+    sys.exit(36 if os.environ.get("FAKE_KEYCHAIN_LOCKED") else 0)
 sys.exit(1)
 """
 
@@ -186,6 +189,14 @@ class ClaudeAsTest(unittest.TestCase):
         result = self.run_tool("add", "work", "me@work.example", FAKE_LOGIN_AS="someone@else.example")
         self.assertEqual(result.returncode, 1)
         self.assertIn("signed in as someone@else.example, not me@work.example", result.stderr)
+
+    def test_add_does_not_ask_for_a_sign_in_the_keychain_cannot_keep(self):
+        # Over SSH the login keychain refuses writes: Claude Code would save the
+        # sign-in to a file instead, and the account would still read "not signed in".
+        result = self.run_tool("add", "work", "me@work.example", FAKE_KEYCHAIN_LOCKED="1")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("login keychain refuses writes", result.stderr)
+        self.assertEqual(self.calls(), [], "no browser approval asked for")
 
     def test_add_refuses_a_name_taken_by_another_account(self):
         self.add_folder("work", "me@work.example")
