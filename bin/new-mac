@@ -299,7 +299,11 @@ Sign in (each once):
   - Agent browser (the Chrome Claude drives on any account): agent-browser open,
     then sign in there to the sites Claude should reach
   - Cua Driver (agents driving apps on this Mac): cua-driver permissions grant,
-    and allow Accessibility and Screen Recording
+    and allow Screen Recording. Its other permission, on macOS 27.3 and later:
+    System Settings > Privacy & Security > System & App Protection Override,
+    then + > CuaDriver > Override System Protections (the Accessibility list
+    no longer takes it). On older macOS: allow Accessibility. Then run
+    cua-driver permissions grant again until it says "All set"
   - Chrome: sign in. The Claude extension is optional: it works only with the
     one Claude account it is signed in to; agents use the agent browser
   - Codex: codex login
