@@ -294,7 +294,7 @@ cat <<'EOF'
 Sign in (each once):
   - App Store, if new-mac skipped it: then run new-mac again for the App Store apps
   - 1Password, with Settings > Developer > Integrate with 1Password CLI on (op)
-  - Tailscale (from the App Store)
+  - Tailscale (open it, allow its system extension, sign in)
   - Claude: claude-as add (opens the browser once per account)
   - Agent browser (the Chrome Claude drives on any account): agent-browser open,
     then sign in there to the sites Claude should reach

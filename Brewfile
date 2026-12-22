@@ -187,6 +187,7 @@ cask "vlc"
 cask "inkscape"
 cask "jellyfin"
 cask "snagit"
+cask "tailscale-app"      # not the App Store copy: the two installed side by side fight over the connection
 
 # App Store apps (sign in to the App Store first; mas cannot)
 mas "ColorSlurp", id: 1287239339
@@ -200,7 +201,6 @@ mas "Microsoft Excel", id: 462058435
 mas "PCalc", id: 403504866
 mas "PDF Expert", id: 1055273043
 mas "SimCleaner", id: 6755651521
-mas "Tailscale", id: 1475387142
 mas "Telegram", id: 747648890
 mas "Things", id: 904280696
 mas "Xcode", id: 497799835
