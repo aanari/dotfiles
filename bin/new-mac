@@ -316,7 +316,10 @@ Sign in (each once):
   - Messages, with your Apple Account (tapback, imsg and Alpha's iMessage channel)
   - Moshi: moshi-hook host setup, then pair from the Moshi app
 Grant (System Settings > Privacy & Security):
-  - Full Disk Access to Ghostty, for tapback and imsg
+  - Full Disk Access to Ghostty, for tapback and imsg ("database unreadable"
+    until then): Privacy & Security > Full Disk Access, add Ghostty, then quit
+    and reopen it. On macOS 27.3 and later "Choose Folders" with
+    ~/Library/Messages is enough. Not System & App Protection Override
   - Accessibility to Ghostty, for its drop-down terminal on Cmd+Esc
 Projects: clone the ones you need into ~/Projects under the same folder names
   (Claude's memories for a project are found by its path). Then:
