@@ -68,6 +68,13 @@ row_gap = 0
 # and index in the body, which names the container rather than the work.
 delivery = "off"
 
+[ui.sound]
+# Off: every attached client plays its own copy of each alert through afplay, so
+# a dozen mosh sessions left attached start a dozen players at once. macOS's
+# coreaudiod can keep those streams open after the players exit, and grew to
+# tens of GB and several cores that way.
+enabled = false
+
 [keys]
 # Prefix is Ctrl-a (tmux: set -g prefix ^a).
 prefix = "ctrl+a"
