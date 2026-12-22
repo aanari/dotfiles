@@ -1,0 +1,6 @@
+# leaf, the Markdown viewer from https://leaf.rivolink.mg (Homebrew's
+# leaf-markdown-viewer). All settings: https://leaf.rivolink.mg/docs/configuration/
+#
+# Matches nvim (NvChad one_light, transparency on) and the Ghostty palette;
+# see themes/one-light.toml.
+theme = "one-light"

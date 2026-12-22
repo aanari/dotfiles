@@ -68,6 +68,11 @@ fresh config/slk/themes --file=~/.config/slk/themes/
 fresh config/btop/btop.conf --file=~/.config/btop/btop.conf
 fresh config/btop/themes --file=~/.config/btop/themes/
 
+# leaf: config and themes, linked separately so ~/.config/leaf itself stays
+# writable for the history.toml leaf keeps there.
+fresh config/leaf/config.toml --file=~/.config/leaf/config.toml
+fresh config/leaf/themes --file=~/.config/leaf/themes/
+
 fresh config/delta.gitconfig --file=~/.config/delta.gitconfig
 fresh config/flake8 --file=~/.config/flake8
 fresh config/ipython --file=~/.ipython/

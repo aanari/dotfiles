@@ -1,0 +1,117 @@
+# One Light for leaf, from the base46 one_light palette nvim uses
+# (NvChad base46/themes/one_light.lua), to match nvim, Ghostty, slk and btop.
+#
+# A key left out falls back to `base`, so every key leaf 1.29 reads is set.
+# The pale tints are palette colors mixed into #fafafa.
+base = "arctic"
+# leaf only has syntect's built-in code themes, and One Light is not one of
+# them. This is GitHub's light theme, the closest that reads well on #fafafa.
+syntax = "InspiredGitHub"
+
+[ui]
+content_bg = "reset"           # let Ghostty's background-opacity show through
+toc_bg = "#efeff0"             # darker_black, as nvim-tree uses; also popups
+toc_border = "#a2a2a3"         # light_grey; also the popup titles
+scrollbar_track = "#e5e5e6"    # base02
+scrollbar_thumb = "#b7b7b8"    # grey
+scrollbar_hover = "#4078f2"    # blue
+status_bg = "#eaeaeb"          # black2
+status_separator = "#b7b7b8"
+status_brand_fg = "#fafafa"
+status_brand_bg = "#4078f2"
+status_filename_fg = "#383a42" # base05
+status_filename_bg = "#dadadb" # Ghostty selection-background
+status_watch_fg = "#3b7d3a"    # dark green; #50a14f is too faint on a tint
+status_watch_bg = "#e0ede0"
+status_reloaded_fg = "#fafafa"
+status_reloaded_bg = "#3b7d3a"
+status_search_fg = "#986801"   # base0F
+status_search_bg = "#efe2c8"
+status_success_fg = "#3b7d3a"
+status_success_bg = "#e0ede0"
+status_warning_fg = "#986801"
+status_error_fg = "#a8342a"
+status_error_bg = "#f5e0de"
+# One Light's mono-2. base46's light_grey (#a2a2a3) is too faint for text.
+status_shortcut_fg = "#696c77"
+status_percent_fg = "#4078f2"
+status_dot_fg = "#a2a2a3"
+toc_hover_fg = "#202227"       # base06
+toc_header_fg = "#696c77"
+toc_active_bg = "#dadadb"
+toc_inactive_bg = "#efeff0"
+toc_accent = "#4078f2"
+toc_index_inactive = "#a2a2a3"
+toc_primary_active = "#202227"
+toc_primary_inactive = "#383a42"
+toc_secondary_inactive = "#a2a2a3"
+toc_secondary_text_active = "#383a42"
+toc_secondary_text_inactive = "#696c77"
+
+[markdown]
+text = "#383a42"
+strong_text = "#202227"
+heading_1 = "#4078f2"          # blue, as nvim shows headings
+heading_2 = "#50a14f"          # green
+heading_3 = "#c18401"          # yellow
+heading_4 = "#a626a4"          # base0E
+heading_other = "#0070a8"      # base0C
+heading_underline = "#d4d4d5"
+rule = "#d4d4d5"
+link_icon = "#0070a8"
+link_text = "#0070a8"
+link_hover = "#4078f2"
+list_level_1 = "#d84a3d"       # red, as nvim shows list markers
+list_level_2 = "#4078f2"
+list_level_3 = "#696c77"
+ordered_list = "#d84a3d"
+task_checked = "#50a14f"
+task_unchecked = "#a2a2a3"
+blockquote_marker = "#8e79b9"  # dark_purple
+blockquote_text = "#696c77"
+table_border = "#b7b7b8"
+table_separator = "#d4d4d5"
+table_header = "#4078f2"
+table_cell = "#383a42"
+code_frame = "#b7b7b8"
+code_gutter = "#a2a2a3"
+code_label = "#696c77"
+inline_code_fg = "#986801"
+inline_code_bg = "#eaeaeb"
+search_highlight_bg = "#efe2c8"
+search_match_bg = "#dea95f"    # sun
+mark_fg = "#202227"
+mark_bg = "#e9d7af"
+latex_inline_fg = "#a626a4"
+latex_inline_bg = "#eaeaeb"
+latex_block_fg = "#a626a4"
+mermaid_keyword = "#a626a4"
+mermaid_arrow = "#0070a8"
+mermaid_label = "#3b7d3a"
+mermaid_block_fg = "#383a42"
+alert_note = "#4078f2"
+alert_tip = "#50a14f"
+alert_important = "#a626a4"
+alert_warning = "#c18401"
+alert_caution = "#d84a3d"
+footnote_ref = "#0070a8"
+footnote_text = "#696c77"
+
+[diff]
+add_fg = "#3b7d3a"
+add_bg = "#e0ede0"
+intra_add = "#bedbbe"
+del_fg = "#a8342a"
+del_bg = "#f5e0de"
+intra_del = "#eebcb8"
+context_fg = "#54555b"         # base46 white
+hunk_header_fg = "#986801"
+filename_fg = "#4078f2"
+file_separator_fg = "#696c77"
+frame_fg = "#b7b7b8"
+tree_active = "#4078f2"
+tree_tag_change = "#986801"
+tree_tag_renamed = "#4078f2"
+meta_note_fg = "#383a42"
+meta_note_bg = "#e4eaf9"
+meta_note_sigil_fg = "#4078f2"

@@ -23,7 +23,6 @@
 # bin/new-mac trusts exactly the ones named below.
 tap "anomalyco/tap"
 tap "davey-hughes/tap"
-tap "deepanshumishraa/tap"
 tap "gammons/tap"
 tap "oven-sh/bun"
 tap "rjyo/moshi"
@@ -62,7 +61,7 @@ brew "neovim"
 brew "tree-sitter-cli" # Required by nvim-treesitter main branch
 brew "grip"         # GitHub Markdown preview
 brew "mddog"        # Markdown in the terminal
-brew "deepanshumishraa/tap/leaf" # PDFs, Markdown and articles in the terminal
+brew "leaf-markdown-viewer" # Markdown in the terminal; the command is leaf
 brew "texlive"
 
 # Languages and version managers
