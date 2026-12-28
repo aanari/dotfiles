@@ -20,7 +20,9 @@ It installs the Xcode command line tools and Homebrew, makes an SSH key and
 signs in to GitHub, clones these dotfiles, installs Rust, runs the
 `Brewfile` (formulae, apps, App Store apps, npm and cargo tools), runs
 `fresh` (which also brings in the private files below), installs Claude
-Code, and applies `macos.sh`. `--always-on` adds `macos-always-on.sh` for a
+Code, and applies `macos.sh` and `macos-spotlight.sh` (keeps Spotlight out of
+code, Xcode's build output, and Claude's and Gemini's session files).
+`--always-on` adds `macos-always-on.sh` for a
 Mac that stays on: no sleep, restart after a power cut, SSH and Screen
 Sharing. Every step checks first, so run it again after fixing anything it
 stops on; `--dry-run` shows what would run. It ends with the sign-ins only

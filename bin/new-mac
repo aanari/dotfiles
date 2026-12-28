@@ -23,7 +23,8 @@
 #      names, then brew bundle
 #   7. fresh, which links the dotfiles and pulls the private dotfiles
 #   8. pipx tools, Claude Code, herdr, and the moshi-hook service
-#   9. macOS settings: macos.sh, and macos-always-on.sh with --always-on
+#   9. macOS settings: macos.sh, macos-spotlight.sh (keeps Spotlight out of code,
+#      build output and agent sessions), and macos-always-on.sh with --always-on
 #  10. App Store apps, once you are signed in to the App Store
 #  11. Xcode's licence, for you to read and accept, if the App Store installed
 #      Xcode: until then git and the other developer tools refuse to run
@@ -240,6 +241,10 @@ install_extras() {
 # 9. macOS settings (they can't be read back cheaply, so a marker records them)
 have_macos() { [ -f "$STATE/macos.done" ]; }
 apply_macos() { bash "$DOTFILES/macos.sh" && mkdir -p "$STATE" && touch "$STATE/macos.done"; }
+# Compared with the folders, not just present: a Claude account added later has
+# a folder of its own, and the next run adds it.
+have_spotlight() { [ -f "$STATE/spotlight.done" ] && [ "$(bash "$DOTFILES/macos-spotlight.sh" --list)" = "$(cat "$STATE/spotlight.done")" ]; }
+apply_spotlight() { bash "$DOTFILES/macos-spotlight.sh"; }
 have_always_on() { [ "$ALWAYS_ON" = 0 ] || [ -f "$STATE/always-on.done" ]; }
 apply_always_on() { bash "$DOTFILES/macos-always-on.sh" && mkdir -p "$STATE" && touch "$STATE/always-on.done"; }
 
@@ -276,6 +281,7 @@ step "Brewfile (brew bundle)" have_bundle run_bundle
 step "fresh and the private dotfiles" have_fresh run_fresh
 step "pipx tools, Claude Code, herdr, moshi-hook" have_extras install_extras
 step "macOS settings (macos.sh)" have_macos apply_macos
+step "Spotlight exclusions (macos-spotlight.sh)" have_spotlight apply_spotlight
 step "Always-on settings (macos-always-on.sh)" have_always_on apply_always_on
 step "App Store apps" have_mas install_mas
 step "Xcode licence" have_xcode_licence accept_xcode_licence
