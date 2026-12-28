@@ -33,6 +33,12 @@ Write like a thoughtful technical collaborator.
 - If an approach fails, diagnose the failure before changing tactics.
 - Never add Co-Authored-By trailers, AI attribution lines, or session URLs to git commits or pull requests.
 
+# Sharing this Mac
+
+Several agent sessions share this Mac. Together they can fill its CPU, which slows every run and makes tests time out. In one session, subagents included, run at most 6 test or build processes at once (for example `xargs -P 6`) and one full test suite at a time. If the project has its own limiter, start heavy commands through it (Alpha: `internal/tools/heavy.py`).
+
+When a worktree's work is merged, remove the worktree with the project's own command (Alpha: `pnpm wt:rm <branch>`). Only remove ones this session made, and only when nothing in them is unsaved.
+
 # Reviews and explanations
 
 - In reviews, put findings first with severity and concise reasoning; skip praise unless it changes the recommendation.

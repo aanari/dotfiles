@@ -32,6 +32,9 @@ if [[ -z ${GOROOT:-} ]]; then
 		export GOROOT=/usr/local/go
 	fi
 fi
+# How many heavy builds and test suites Alpha's heavy.py runs at once, counted
+# across every session on this Mac. Its own default, 5, overloads 16 cores.
+export HEAVY_TOKENS="${HEAVY_TOKENS:-2}"
 export NNN_OPTS="AHedrx"
 export NNN_COLORS="6537"
 export NNN_FCOLORS='c1e2272eff6033f3c6d6abc4'
