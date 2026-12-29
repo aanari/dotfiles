@@ -1,0 +1,79 @@
+#!/bin/bash
+# Keep build caches from filling the disk.
+#
+# Several agents building at once add tens of GB a day: Go only drops cache
+# entries nobody used for 5 days, and Xcode never drops a build folder. When the
+# disk has less than 100 GB free, delete what was not used for 12 hours:
+#   - entries in Go's build cache (Go refreshes an entry's time when it uses it)
+#   - iOS build folders in Xcode's DerivedData and Alpha's ~/.cache/family-ios-derived
+# All of it is built again when it is next needed.
+#
+#   build-cache-trim            trim if the disk is low (launchd runs this hourly:
+#                               config/launchd/io.anari.build-cache-trim.plist)
+#   build-cache-trim --dry-run  say what it would do, delete nothing
+#
+# BUILD_CACHE_TRIM_BELOW_GB and _HOURS change the limits; _HOME is for tests.
+set -euo pipefail
+
+home="${BUILD_CACHE_TRIM_HOME:-$HOME}"
+below_gb="${BUILD_CACHE_TRIM_BELOW_GB:-100}"
+hours="${BUILD_CACHE_TRIM_HOURS:-12}"
+minutes=$((hours * 60))
+dry=; [ "${1:-}" != --dry-run ] || dry=1
+
+free_gb() { /bin/df -k "$home" | /usr/bin/awk 'NR==2 { print int($4 / 1048576) }'; }
+say() { printf '%s  %s\n' "$(/bin/date '+%Y-%m-%d %H:%M')" "$*"; }
+count() { /usr/bin/wc -l | /usr/bin/tr -d ' '; }
+
+before="$(free_gb)"
+if [ "$before" -ge "$below_gb" ]; then
+	[ -z "$dry" ] || say "$before GB free, at least $below_gb: nothing to do"
+	exit 0
+fi
+
+go_n=0
+go_cache="$home/Library/Caches/go-build"
+# Only a folder Go itself marked as its cache.
+if /usr/bin/grep -qs 'Go build system' "$go_cache/README"; then
+	old() { /usr/bin/find "$go_cache"/[0-9a-f][0-9a-f] -type f -mmin "+$minutes" "$@" 2>/dev/null || true; }
+	if [ -n "$dry" ]; then go_n="$(old | count)"; else go_n="$(old -print -delete | count)"; fi
+fi
+
+dd="$home/Library/Developer/Xcode/DerivedData"
+alpha="$home/.cache/family-ios-derived"
+# A build folder is in use if a running program has a file in it open or names it.
+# Only the lines about these folders are kept: the whole list is megabytes, which
+# this bash is very slow to search.
+open_files="$(/usr/sbin/lsof -Fn -u "$(/usr/bin/id -un)" 2>/dev/null | /usr/bin/grep -F -e "$dd/" -e "$alpha/" | /usr/bin/sort -u || true)"
+in_use() {
+	local running
+	# Read before the search starts, or the search would find its own command line.
+	running="$(/bin/ps -axo command | /usr/bin/grep -F -e "$dd/" -e "$alpha/" | /usr/bin/grep -v '^/usr/bin/grep' || true)"
+	/usr/bin/awk -v d="$1" '
+		index($0, "n" d "/") == 1 { f = 1 }
+		{ i = index($0, d); if (i > 0 && substr($0, i + length(d), 1) ~ "^[/ ]?$") f = 1 }
+		END { exit !f }' <<<"$open_files
+$running"
+}
+# Something in it was written, or put there, in the last hours. The second matters:
+# a worktree's cache is a copy (cp -c) that keeps the old files' modified times.
+recent() {
+	[ -n "$(/usr/bin/find "$1" \( -mmin "-$minutes" -o -cmin "-$minutes" \) -print -quit 2>/dev/null)" ]
+}
+
+ios_n=0
+for dir in "$dd"/* "$alpha"/*; do
+	[ -d "$dir" ] && [ ! -L "$dir" ] || continue
+	# Only build folders: Xcode's own, or Alpha's (<name>/debug). The module
+	# caches beside them are shared by every build, and small.
+	[ -d "$dir/Build" ] || [ -d "$dir/debug" ] || continue
+	if recent "$dir" || in_use "$dir"; then continue; fi
+	[ -n "$dry" ] || /bin/rm -rf "${dir:?}" 2>/dev/null || continue
+	ios_n=$((ios_n + 1))
+done
+
+if [ -n "$dry" ]; then
+	say "$before GB free: would delete $go_n Go cache files and $ios_n iOS build folders not used for $hours h"
+else
+	say "$before GB free: deleted $go_n Go cache files and $ios_n iOS build folders not used for $hours h, now $(free_gb) GB free"
+fi
