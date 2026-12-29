@@ -1,0 +1,38 @@
+#!/bin/bash
+# Keep Go's build cache from filling the disk.
+#
+# Go only drops cache entries nobody used for 5 days, and several agents
+# building at once add more than 50 GB a day. When the disk has less than
+# 100 GB free, delete the entries not used for 12 hours. Go refreshes an entry's
+# time when it uses one, so what current work needs stays, and anything deleted
+# is built again when it is next needed.
+#
+#   go-cache-trim            trim if the disk is low (launchd runs this hourly:
+#                            config/launchd/io.anari.go-cache-trim.plist)
+#   go-cache-trim --dry-run  say what it would do, delete nothing
+set -euo pipefail
+
+cache="${GO_CACHE_TRIM_DIR:-$HOME/Library/Caches/go-build}"
+below_gb="${GO_CACHE_TRIM_BELOW_GB:-100}"
+hours="${GO_CACHE_TRIM_HOURS:-12}"
+
+free_gb() { /bin/df -k "$cache" | /usr/bin/awk 'NR==2 { print int($4 / 1048576) }'; }
+say() { printf '%s  %s\n' "$(/bin/date '+%Y-%m-%d %H:%M')" "$*"; }
+
+# Only ever touch a folder Go itself marked as its cache.
+/usr/bin/grep -qs 'Go build system' "$cache/README" || { say "no Go cache at $cache"; exit 0; }
+
+before="$(free_gb)"
+if [ "$before" -ge "$below_gb" ]; then
+	[ "${1:-}" != --dry-run ] || say "$before GB free, at least $below_gb: nothing to do"
+	exit 0
+fi
+
+old() { /usr/bin/find "$cache"/[0-9a-f][0-9a-f] -type f -mmin "+$((hours * 60))" "$@" 2>/dev/null || true; }
+
+if [ "${1:-}" = --dry-run ]; then
+	say "$before GB free: would delete $(old | /usr/bin/wc -l | /usr/bin/tr -d ' ') files not used for $hours h"
+	exit 0
+fi
+n="$(old -print -delete | /usr/bin/wc -l | /usr/bin/tr -d ' ')"
+say "$before GB free: deleted $n files not used for $hours h, now $(free_gb) GB free"
