@@ -15,3 +15,7 @@ When a worktree's work is merged, remove the worktree with the project's own com
 # Apps on this Mac
 
 To operate an app on this Mac (not a website), use the `cua-driver` MCP tools (`mcp__cua-driver__*`): `apps` to pick the app, `computer` to see and act on it. They work in the background, without taking the keyboard or mouse. Never approve a macOS permission prompt yourself; say what it asks and leave it to the user.
+
+# Showing things
+
+The user works in the terminal. Do not publish or open artifacts, web pages or hosted docs to show work (`mcp__claude-artifacts__*`, Claude Docs, visual skills), unless asked for one by name. Answer in the terminal. For anything long, write a markdown file and open it with `leaf <file>`; when the session runs inside herdr (`HERDR_ENV=1`), open it in a new herdr workspace or pane.
