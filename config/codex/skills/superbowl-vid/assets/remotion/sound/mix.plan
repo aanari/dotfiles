@@ -1,0 +1,22 @@
+# The sound of the film: one music bed, each beat's natural sound low under it. Read by mix.sh.
+# Paths are relative to this file. Times are seconds. `at` is where the stem starts in the film: take each beat's
+# start from beat_times.py. The numbers below are the ones that worked on a 45-second film; start from them.
+length    45.0
+
+# gain: the music sits about 3 dB down so the natural sound has room.
+# delay: slides the piece so its full arrangement enters exactly on a cut (here, the start of the second beat).
+# lift_db / lift_until: a sparse opening (a few soft chords) is raised for its first seconds, or the film opens
+# far quieter than it continues.
+bed       music.mp3   gain=-3.5  delay=0.333  fade_in=0.5  fade_out=1.1  lift_db=6  lift_until=8.6
+
+# Lifts the finished mix to about -16 LUFS. Change it until audio_check.py reads inside the window.
+out_gain  4.5
+
+#      name       source           from   len    in    out   gain  at
+stem   0-open     sfx-open.wav     0      2.4    0.04  0.27  6     0
+stem   1-plan     sfx-plan.wav     0      5.833  0.12  0.40  -2    4.083
+stem   2-list     sfx-list.wav     0      5.833  0.12  0.40  -4    9.917
+stem   3-fridge   sfx-fridge.wav   0      5.833  0.12  0.40  -10   15.75
+stem   4-cook     sfx-cook.wav     0      4.833  0.12  0.45  -13   21.583
+stem   5-ask      sfx-ask.wav      0      4.6    0.08  0.40  0     27.417
+stem   6-late     sfx-late.wav     3.0    3.0    0.20  0.40  4     36.25   # only its clean seconds, where the ticks land

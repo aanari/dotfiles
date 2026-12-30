@@ -1,0 +1,100 @@
+{
+  "_about": "The whole film in one file. Supperly is a made-up product: replace every word. Fields are explained in references/real-screens.md. Frames are local to each part; camera, tap and pulse positions are in the screen recording's own pixels.",
+  "fps": 24,
+  "width": 1080,
+  "height": 1920,
+  "brand": { "name": "Supperly", "color": "#0b6e4f", "icon": "app-icon.png" },
+  "recording": { "w": 1170, "h": 2532 },
+  "opening": {
+    "frames": 98,
+    "footage": "open.mp4",
+    "lines": [
+      { "at": 10, "text": "“What’s for dinner?”" },
+      { "at": 60, "text": "“…No idea.”" }
+    ]
+  },
+  "beats": [
+    {
+      "id": "plan", "frames": 140, "footage": "plan.mp4",
+      "title": ["Planning", "the Week"], "rec": "app-plan.mp4", "panelIn": 26, "panelOut": 104,
+      "shots": [{ "from": 26, "to": 64, "rec": 0.75 }, { "from": 64, "to": 112, "rec": 3.2 }],
+      "keys": [
+        { "f": 26, "cx": 585, "cy": 1830, "z": 0.95 }, { "f": 63, "cx": 585, "cy": 1830, "z": 0.95 },
+        { "f": 64, "cx": 585, "cy": 1120, "z": 0.9 }, { "f": 112, "cx": 585, "cy": 1160, "z": 0.92 }
+      ],
+      "taps": [{ "at": 52, "x": 585, "y": 2210 }],
+      "payoff": ["Seven dinners.", "One tap."]
+    },
+    {
+      "id": "list", "frames": 140, "footage": "list.mp4",
+      "title": ["Sharing", "the List"], "rec": "app-list.mp4", "panelIn": 26, "panelOut": 104,
+      "shots": [{ "from": 26, "to": 112, "rec": 1.0 }],
+      "keys": [
+        { "f": 26, "cx": 585, "cy": 1230, "z": 0.93 }, { "f": 70, "cx": 585, "cy": 1230, "z": 0.93 },
+        { "f": 84, "cx": 585, "cy": 1560, "z": 0.93 }, { "f": 112, "cx": 585, "cy": 1560, "z": 0.93 }
+      ],
+      "pulses": [{ "at": 48, "x": 84, "y": 1210, "w": 1002, "h": 120 }],
+      "payoff": ["Everyone adds.", "Nobody forgets."]
+    },
+    {
+      "id": "fridge", "frames": 140, "footage": "fridge.mp4", "fit": { "scale": 1.05, "origin": "center top" },
+      "title": ["Using What’s", "in the Fridge"], "rec": "app-fridge.mp4", "panelIn": 26, "panelOut": 100,
+      "shots": [{ "from": 26, "to": 60, "rec": 1.5 }, { "from": 60, "to": 108, "rec": 4.0 }],
+      "keys": [
+        { "f": 26, "cx": 585, "cy": 1375, "z": 0.95 }, { "f": 59, "cx": 585, "cy": 1375, "z": 0.95 },
+        { "f": 60, "cx": 570, "cy": 1320, "z": 0.95 }, { "f": 108, "cx": 570, "cy": 1320, "z": 1.0 }
+      ],
+      "taps": [{ "at": 40, "x": 270, "y": 1869 }],
+      "payoff": ["Nothing wasted."],
+      "chip": { "src": "chip-fridge.png", "w": 672, "h": 105 }
+    },
+    {
+      "id": "cook", "frames": 140, "footage": "cook.mp4",
+      "title": ["Cooking", "Step by Step"], "rec": "app-cook.mp4", "panelIn": 26, "panelOut": 104,
+      "shots": [{ "from": 26, "to": 70, "rec": 0.0 }, { "from": 70, "to": 112, "rec": 2.4 }],
+      "keys": [
+        { "f": 26, "cx": 585, "cy": 1262, "z": 0.93 }, { "f": 82, "cx": 585, "cy": 1262, "z": 0.93 },
+        { "f": 96, "cx": 585, "cy": 1825, "z": 0.93 }, { "f": 112, "cx": 585, "cy": 1825, "z": 0.93 }
+      ],
+      "taps": [{ "at": 40, "x": 174, "y": 1755 }, { "at": 75, "x": 585, "y": 1385 }],
+      "payoff": ["One step", "at a time."]
+    },
+    {
+      "id": "ask", "frames": 140, "footage": "ask.mp4",
+      "title": ["Asking", "What’s Quick"], "rec": "app-ask.mp4", "panelIn": 26, "panelOut": 106,
+      "shots": [{ "from": 26, "to": 60, "rec": 2.5 }, { "from": 60, "to": 92, "rec": 10.9 }, { "from": 92, "to": 114, "img": "ask-last.png" }],
+      "keys": [
+        { "f": 26, "cx": 585, "cy": 1860, "z": 0.95 }, { "f": 59, "cx": 585, "cy": 1860, "z": 0.95 },
+        { "f": 60, "cx": 585, "cy": 985, "z": 0.86 }, { "f": 114, "cx": 585, "cy": 960, "z": 0.9 }
+      ],
+      "taps": [{ "at": 53, "x": 1023, "y": 2124 }],
+      "payoff": ["Ask anything", "about dinner."]
+    },
+    {
+      "id": "late", "frames": 192, "footage": "late.mp4",
+      "title": ["Telling It", "You’re Late"], "rec": "app-late.mp4", "panelIn": 26, "panelOut": 116,
+      "shots": [{ "from": 26, "to": 66, "rec": 4.0 }, { "from": 66, "to": 88, "rec": 6.2 }, { "from": 88, "to": 124, "img": "late-last.png" }],
+      "keys": [
+        { "f": 26, "cx": 585, "cy": 1830, "z": 0.88 }, { "f": 65, "cx": 585, "cy": 1830, "z": 0.88 },
+        { "f": 66, "cx": 585, "cy": 650, "z": 0.88 }, { "f": 87, "cx": 585, "cy": 650, "z": 0.88 },
+        { "f": 88, "cx": 585, "cy": 1845, "z": 0.86 }, { "f": 124, "cx": 585, "cy": 1845, "z": 0.875 }
+      ],
+      "taps": [{ "at": 61, "x": 1023, "y": 2124 }],
+      "ticks": [
+        { "at": 122, "text": "Dinner Moved" },
+        { "at": 131, "text": "Oven Timer Reset" },
+        { "at": 140, "text": "Family Told" }
+      ],
+      "payoffAt": 160,
+      "payoff": ["One sentence.", "Dinner handled."]
+    }
+  ],
+  "end": {
+    "frames": 90,
+    "lines": [
+      { "at": 8, "text": "“What’s for dinner?”", "dim": true },
+      { "at": 28, "text": "Sorted." }
+    ],
+    "nameAt": 42
+  }
+}

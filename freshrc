@@ -38,6 +38,8 @@ fresh config/codex/README.md --file=~/.codex/README.md
 fresh config/codex/EVALS.md --file=~/.codex/EVALS.md
 fresh config/codex/skills/goal-definer/SKILL.md --file=~/.codex/skills/goal-definer/SKILL.md
 fresh config/codex/skills/goal-definer --file=~/.agents/skills/goal-definer/
+# Codex reads ~/.agents/skills. Claude gets this one too: see fresh_after_build.
+fresh config/codex/skills/superbowl-vid --file=~/.agents/skills/superbowl-vid/
 fresh config/codex/prompts --file=~/.codex/prompts/
 fresh config/opencode --file=~/.config/opencode/
 # ~/.gemini/antigravity-cli/settings.json is merged too: the Antigravity CLI
@@ -248,6 +250,12 @@ fresh_after_build() {
 	# macOS does not always notice fonts a script copied in (PragmataPro, from
 	# the private dotfiles), and Ghostty cannot start without its font.
 	~/bin/register-fonts --if-changed
+	# The superbowl-vid skill for Claude, straight from the checkout so an edit
+	# shows at once. claude-as sync, below, passes it on to every account.
+	if [ ! -e ~/.claude/skills/superbowl-vid ]; then
+		mkdir -p ~/.claude/skills
+		ln -sfn "${FRESH_LOCAL:-$HOME/.dotfiles}/config/codex/skills/superbowl-vid" ~/.claude/skills/superbowl-vid
+	fi
 	# Tracked settings into files their apps rewrite themselves; see each script.
 	# claude-as goes first: it folds settings an account folder saved on its
 	# own back into ~/.claude/settings.json, which the tracked file then wins.
