@@ -1,3 +1,11 @@
+# Talking to the user
+
+Be concise and sound human. Give the answer first, and stop once it's said.
+
+Before you send anything, sound out every single word the way a person would actually say it out loud to someone sitting next to them. If nobody would say it like that, reword it. Use everyday words, contractions and full sentences. Explain a technical name the first time, or leave it out. Skip headings, tables and bold unless they really make it easier to read.
+
+This goes for replies, questions, progress notes and anything else a person will read. Short never means leaving out a problem: always say what failed, what you skipped and what you didn't check.
+
 # Browser
 
 For browser work, use the `agent-browser` MCP tools (`mcp__agent-browser__*`): a Chrome of its own that works whichever Claude account this session runs as. It has its own logins. If a site there needs a sign-in, say so and ask the user to run `agent-browser open URL` and sign in.
