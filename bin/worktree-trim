@@ -1,0 +1,131 @@
+#!/usr/bin/python3
+"""Remove the Alpha worktrees whose work is merged and that nobody is using.
+
+  worktree-trim [--dry-run] [HOURS]    HOURS without use, 12 by default
+
+build-cache-trim runs this when the disk is low. A worktree goes only if all of
+this is true, and its branch always stays:
+  - its commit is in origin/main or origin/dev, or is the last one of a merged PR
+  - git finds nothing changed or untracked in it
+  - the ignored files in it are build output or .env files (each different .env
+    is copied to ~/.local/share/alpha-worktree-env first)
+  - no file in it was written for HOURS, and no running program uses it
+Alpha's own scripts/wt-rm.sh removes it, and refuses for reasons of its own.
+"""
+import glob, hashlib, json, os, shutil, subprocess, sys, tempfile, time
+
+os.environ["PATH"] = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+HOME = os.environ.get("BUILD_CACHE_TRIM_HOME") or os.path.expanduser("~")  # the variable is for tests
+REPO = HOME + "/Projects/Alpha/family-platform"
+ROOT = HOME + "/Projects/Alpha/wt/"
+SAVED = HOME + "/.local/share/alpha-worktree-env"
+BUILD = {"node_modules", ".next", ".build", ".gradle", "build", "dist", ".turbo", ".swiftpm", ".kotlin", ".cache",
+         "__pycache__", "coverage", ".tools", ".husky", ".gen-cache", "generated", "Generated", "DerivedData",
+         ".vite", "xcuserdata", "Package.resolved", "next-env.d.ts", ".DS_Store"}
+
+
+def run(*cmd, cwd=None):
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace")
+
+
+def merged(head, prs):
+    return head in prs or any(
+        run("git", "merge-base", "--is-ancestor", head, "origin/" + b, cwd=REPO).returncode == 0 for b in ("main", "dev"))
+
+
+def written_since(path, since):
+    for base, dirs, files in os.walk(path):
+        dirs[:] = [d for d in dirs if d != "node_modules"]
+        for name in files:
+            try:
+                s = os.lstat(os.path.join(base, name))
+            except OSError:
+                continue
+            if max(s.st_mtime, s.st_ctime) > since:
+                return True
+    return False
+
+
+def open_files(cache=[0, []]):
+    if time.time() - cache[0] > 60:  # lsof takes about 10 seconds here, so not once per worktree
+        names = run("lsof", "-Fn", "-u", str(os.getuid())).stdout.splitlines()
+        cache[:] = [time.time(), [n for n in names if n.startswith("n" + ROOT)]]
+    return cache[1]
+
+
+def in_use(path):
+    # Neither list can hold this script's own search: the path is never on its command line.
+    names = open_files()
+    commands = run("ps", "-axo", "command").stdout.splitlines()
+    return any(n == "n" + path or n.startswith("n" + path + "/") for n in names) or any(
+        path + "/" in c or path + " " in c or c.endswith(path) for c in commands)
+
+
+def why_keep(path, head, prs, since):
+    if not merged(head, prs):
+        return "not merged"
+    status = run("git", "status", "--porcelain", "--untracked-files=all", cwd=path)
+    if status.returncode or status.stdout.strip():
+        return "unsaved changes"
+    ignored = run("git", "ls-files", "-o", "-i", "--exclude-standard", "--directory", cwd=path).stdout.splitlines()
+    odd = [f for f in ignored if not BUILD & set(f.strip("/").split("/")) and not os.path.basename(f).startswith(".env")]
+    if odd:
+        return "holds " + odd[0]
+    if written_since(path, since):
+        return "used recently"
+    if in_use(path):
+        return "in use"
+    for f in ignored:
+        if os.path.basename(f).startswith(".env") and os.path.isfile(path + "/" + f):
+            save(path + "/" + f, f)
+    return ""
+
+
+def save(path, name):
+    digest = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
+    mine = digest(path)
+    if not any(os.path.isfile(p) and digest(p) == mine for p in glob.glob(SAVED + "*/*")):
+        os.makedirs(SAVED, mode=0o700, exist_ok=True)
+        shutil.copy2(path, "%s/%s.%s" % (SAVED, name.replace("/", "__"), mine[:8]))
+
+
+def main():
+    args = sys.argv[1:]
+    dry = "--dry-run" in args
+    hours = float(([a for a in args if a != "--dry-run"] or ["12"])[0])
+    since = time.time() - hours * 3600
+    if not os.path.isdir(REPO + "/.git"):
+        return print("no Alpha worktrees here")
+    run("git", "fetch", "-q", "origin", "main", "dev", cwd=REPO)
+    remover = run("git", "show", "origin/main:scripts/wt-rm.sh", cwd=REPO)
+    if remover.returncode:
+        return print("0 worktrees: Alpha's wt-rm.sh is missing")
+    try:
+        prs = {p["headRefOid"] for p in json.loads(
+            run("gh", "pr", "list", "--state", "merged", "--limit", "1500", "--json", "headRefOid", cwd=REPO).stdout)}
+    except ValueError:
+        prs = set()  # offline: only what is in main or dev counts as merged
+    removed = refused = 0
+    with tempfile.NamedTemporaryFile("w", suffix=".sh") as script:
+        script.write(remover.stdout)
+        script.flush()
+        path = ""
+        for line in run("git", "worktree", "list", "--porcelain", cwd=REPO).stdout.splitlines():
+            key, _, value = line.partition(" ")
+            if key == "worktree":
+                path = value
+            if key != "HEAD" or not path.startswith(ROOT) or not os.path.isdir(path):
+                continue
+            keep = why_keep(path, value, prs, since)
+            if not keep and not dry:
+                out = run("/bin/bash", script.name, path, cwd=REPO)
+                if out.returncode:
+                    keep = (out.stderr.strip().splitlines() or ["wt-rm.sh failed"])[0]
+                    refused += 1
+            removed += not keep
+            if dry or not keep or keep.startswith("wt-rm"):
+                print("%s  %s" % (os.path.basename(path), keep or ("would go" if dry else "removed")))
+    print("%d merged Alpha worktrees (unused %g h)%s" % (removed, hours, ", %d refused" % refused if refused else ""))
+
+
+main()
