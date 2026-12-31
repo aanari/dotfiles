@@ -9,7 +9,13 @@
 #     4 hours is enough when less than 50 GB is free
 #   - iOS build folders in Xcode's DerivedData and Alpha's ~/.cache/family-ios-derived
 #   - Alpha worktrees whose work is merged (worktree-trim, which has the rules)
+# and, on their own clocks:
+#   - staticcheck's cache entries not used for 24 hours (it refreshes them as Go does)
+#   - old copies of apps in the iOS simulators, an hour after they were replaced:
+#     each reinstall moves the old app to a Dead folder that is never emptied
 # The caches are built again when next needed, and a worktree's branch is kept.
+# Alpha's Android build cache is left alone: nothing on disk says when an entry was
+# last used (macOS does not update read times), and Gradle drops them after a week.
 #
 #   build-cache-trim            trim if the disk is low (launchd runs this hourly:
 #                               config/launchd/io.anari.build-cache-trim.plist)
@@ -45,16 +51,24 @@ if /usr/bin/grep -qs 'Go build system' "$go_cache/README"; then
 	if [ -n "$dry" ]; then go_n="$(old | count)"; else go_n="$(old -print -delete | count)"; fi
 fi
 
+check_n=0
+check_cache="$home/Library/Caches/staticcheck"
+if /usr/bin/grep -qs 'from staticcheck' "$check_cache/README"; then
+	old_checks() { /usr/bin/find "$check_cache"/[0-9a-f][0-9a-f] -type f -mmin +1440 "$@" 2>/dev/null || true; }
+	if [ -n "$dry" ]; then check_n="$(old_checks | count)"; else check_n="$(old_checks -print -delete | count)"; fi
+fi
+
 dd="$home/Library/Developer/Xcode/DerivedData"
 alpha="$home/.cache/family-ios-derived"
-# A build folder is in use if a running program has a file in it open or names it.
+sims="$home/Library/Developer/CoreSimulator/Devices"
+# A folder is in use if a running program has a file in it open or names it.
 # Only the lines about these folders are kept: the whole list is megabytes, which
 # this bash is very slow to search.
-open_files="$(/usr/sbin/lsof -Fn -u "$(/usr/bin/id -un)" 2>/dev/null | /usr/bin/grep -F -e "$dd/" -e "$alpha/" | /usr/bin/sort -u || true)"
+open_files="$(/usr/sbin/lsof -Fn -u "$(/usr/bin/id -un)" 2>/dev/null | /usr/bin/grep -F -e "$dd/" -e "$alpha/" -e "$sims/" | /usr/bin/sort -u || true)"
 in_use() {
 	local running
 	# Read before the search starts, or the search would find its own command line.
-	running="$(/bin/ps -axo command | /usr/bin/grep -F -e "$dd/" -e "$alpha/" | /usr/bin/grep -v '^/usr/bin/grep' || true)"
+	running="$(/bin/ps -axo command | /usr/bin/grep -F -e "$dd/" -e "$alpha/" -e "$sims/" | /usr/bin/grep -v '^/usr/bin/grep' || true)"
 	/usr/bin/awk -v d="$1" '
 		index($0, "n" d "/") == 1 { f = 1 }
 		{ i = index($0, d); if (i > 0 && substr($0, i + length(d), 1) ~ "^[/ ]?$") f = 1 }
@@ -78,9 +92,27 @@ for dir in "$dd"/* "$alpha"/*; do
 	ios_n=$((ios_n + 1))
 done
 
+# Only apps (class 1), never an app's data, which has another class.
+only_apps() {
+	local label found=
+	for label in "$1"/*/.com.apple.mobile_container_manager.metadata.plist; do
+		[ "$(/usr/bin/plutil -extract MCMMetadataContentClass raw "$label" 2>/dev/null)" = 1 ] || return 1
+		found=1
+	done
+	[ -n "$found" ]
+}
+app_n=0
+for dir in "$sims"/*/data/Library/Caches/com.apple.containermanagerd/Dead/temp.*; do
+	[ -d "$dir" ] && [ ! -L "$dir" ] || continue
+	[ -n "$(/usr/bin/find "$dir" -maxdepth 0 -cmin +60)" ] || continue
+	only_apps "$dir" && ! in_use "$dir" || continue
+	[ -n "$dry" ] || /bin/rm -rf "${dir:?}" 2>/dev/null || continue
+	app_n=$((app_n + 1))
+done
+
 worktrees="no worktrees"
 trim="$(/usr/bin/dirname "$0")/worktree-trim"
 if [ -x "$trim" ]; then worktrees="$("$trim" ${dry:+--dry-run} "$hours" 2>&1 | /usr/bin/tail -1)" || true; fi
 
 did=deleted; [ -z "$dry" ] || did="would delete"
-say "$before GB free: $did $go_n Go cache files (unused $((go_minutes / 60)) h), $ios_n iOS build folders (unused $hours h); $worktrees; $(free_gb) GB free now"
+say "$before GB free: $did $go_n Go cache files (unused $((go_minutes / 60)) h), $ios_n iOS build folders (unused $hours h), $check_n staticcheck files (unused 24 h), $app_n old simulator apps; $worktrees; $(free_gb) GB free now"
